@@ -128,7 +128,11 @@
                     </span>
 
                 </label>
-
+                {% if not order.is_paid %}
+                <button type="button" class="oc-kyo-btn no-print" onclick="openKyoPayPicker(this)">
+                    💳 Kyo Pay
+                </button>
+                {% endif %}
 
                 <div class="oc-payment-badge print-only {{ 'oc-paid' if order.is_paid else 'oc-unpaid' }}">
                     {{ '✅ 已付款' if order.is_paid else '⏳ 未付款' }}
@@ -187,9 +191,9 @@
                         font-weight:700;
                         margin-top:2px;
                         text-align:right;
-                        color: {{ '#047857' if order.payment_method == 'cash' else ('#1d4ed8' if order.payment_method == 'kpay' else '#92400e') }};
+                        color: {{ '#047857' if order.payment_method == 'cash' else ('#1d4ed8' if order.payment_method == 'kpay' else ('#7c3aed' if order.payment_method == 'kyopay' else '#92400e')) }};
                     ">
-                    {% if order.payment_method == 'cash' %}💵 Cash{% elif order.payment_method == 'kpay' %}📱 KPay{% else %}🏷️ Other{% endif %}
+                    {% if order.payment_method == 'cash' %}💵 Cash{% elif order.payment_method == 'kpay' %}📱 KPay{% elif order.payment_method == 'kyopay' %}💳 Kyo Pay{% if order.kyo_pay %} · {{ order.kyo_pay.source }}{% endif %}{% else %}🏷️ Other{% endif %}
                 </div>
 
                 {% endif %}
