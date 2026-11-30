@@ -141,7 +141,39 @@
             </div>
         </div>
     </div>
-
+    <!-- Kyo Pay remaining balance (prepaid, not counted as income) -->
+    <div class="mc-card overflow-hidden">
+        <div class="px-4 py-3 flex items-center justify-between gap-3" style="background:#f8f5ff;border-bottom:1px solid #ddd0fb;">
+            <div class="flex items-center gap-2">
+                <span class="mc-mini-ico" style="--c:#a77bf0;">💳</span>
+                <h4 class="text-[10px] sm:text-[11px] font-bold tracking-wider text-violet-800 uppercase">Kyo Pay 剩余余额</h4>
+            </div>
+            <div class="flex items-baseline gap-1">
+                <span class="text-base sm:text-xl font-extrabold text-violet-700 font-numeric">{{ "{:,}".format(kyo_total_remaining) }}</span>
+                <span class="text-[9px] sm:text-[10px] font-semibold text-violet-400">MMK</span>
+            </div>
+        </div>
+        {% for kp in kyo_pays %}
+        {% set pct = (kp.used / kp.amount * 100) if kp.amount else 0 %}
+        <div class="px-4 py-2.5 border-b border-stone-50 last:border-0 space-y-1.5">
+            <div class="flex items-center justify-between gap-3">
+                <div class="min-w-0">
+                    <div class="text-[12px] font-semibold text-stone-900 truncate">{{ kp.source }}</div>
+                    <div class="text-[10px] text-stone-400 font-numeric">{{ kp.date }}</div>
+                </div>
+                <div class="text-right shrink-0 font-numeric">
+                    <div class="text-[12px] font-extrabold text-emerald-700">{{ "{:,}".format(kp.remaining) }}</div>
+                    <div class="text-[9px] text-stone-400">共 {{ "{:,}".format(kp.amount) }} · 已用 {{ "{:,}".format(kp.used) }}</div>
+                </div>
+            </div>
+            <div class="h-1 rounded-full bg-stone-100 overflow-hidden">
+                <div class="h-full rounded-full bg-violet-500" style="width: {{ [pct, 100] | min }}%;"></div>
+            </div>
+        </div>
+        {% else %}
+        <div class="text-center py-6 text-stone-400 italic text-xs">暂无剩余 Kyo Pay 余额。</div>
+        {% endfor %}
+    </div>
     <!-- Compact row list — no horizontal scroll on mobile -->
     <div class="mc-card overflow-hidden">
 
