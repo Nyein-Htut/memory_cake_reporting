@@ -3792,6 +3792,81 @@ async function submitPaymentUpdate(
     }
 }
 
+async function openKyoPayPicker(btn) {
+    const card = btn.closest('.order-card');
+    const orderId = card.id.replace('order-card-', '');
+    const total = parseInt(card.getAttribute('data-total'), 10) || 0;
+    const orderSource = (card.getAttribute('data-source') || '').trim();
+    const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+    let entries = [];
+    try {
+        const res = await fetch('/api/kyo_pay_list', { credentials: 'same-origin' });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        entries = (await res.json()).entries || [];
+    } catch (err) {
+        alert('加载 Kyo Pay 失败，请重试。\n' + (err.message || ''));
+        return;
+    }
+    // same-source entries first (server already sorts newest first)
+    entries.sort((a, b) => (b.source === orderSource) - (a.source === orderSource));
+
+    const listEl = document.getElementById('wpSourceList');
+    document.getElementById('wpSourceTitle').textContent = `选择 Kyo Pay · 订单 ${total.toLocaleString()} MMK`;
+    listEl.innerHTML = '';
+
+    if (!entries.length) {
+        const p = document.createElement('p');
+        p.className = 'text-xs text-stone-400 italic py-2 px-1';
+        p.textContent = '暂无可用的 Kyo Pay 余额，请先添加。';
+        listEl.appendChild(p);
+    }
+
+    entries.forEach((e) => {
+        const enough = e.remaining >= total;
+        const item = document.createElement('div');
+        item.className = 'wp-source-item';
+        if (!enough) item.style.opacity = '.45';
+        item.innerHTML = `
+            <span style="display:flex;flex-direction:column;gap:2px;min-width:0;">
+                <span>${esc(e.source)} · ${esc(e.date)}</span>
+                <small style="font-weight:600;color:#78716c;">剩余 ${e.remaining.toLocaleString()} / ${e.amount.toLocaleString()} MMK${enough ? '' : ' · 余额不足'}</small>
+            </span>
+            <span class="wp-source-check">✓</span>`;
+        item.addEventListener('click', () => {
+            if (!enough) return;
+            closeWheelOverlay('wpSourceOverlay');
+            openDateWheelPicker({
+                title: 'Kyo Pay 付款日期 (Set Payment Date)',
+                initialValue: wpIsoForOffset(0),
+                onConfirm: (dateValue) => submitKyoPayPayment(orderId, e.id, dateValue)
+            });
+        });
+        listEl.appendChild(item);
+    });
+
+    document.getElementById('wpSourceOverlay').classList.add('active');
+    wpLockBody();
+    document.getElementById('wpSourceCancelBtn').onclick = () => closeWheelOverlay('wpSourceOverlay');
+}
+
+async function submitKyoPayPayment(orderId, kyoPayId, dateValue) {
+    try {
+        const res = await fetch(`/toggle_payment/${orderId}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                is_paid: true, payment_date: dateValue,
+                payment_method: 'kyopay', kyo_pay_id: kyoPayId
+            })
+        });
+        const data = await res.json();
+        if (!data.success) throw new Error(data.error || 'Update failed');
+        await window.refreshDailyRecords();
+    } catch (err) {
+        alert('Kyo Pay 付款失败：' + (err.message || ''));
+    }
+}
 
 /* =========================================================
    DELIVERED UI
