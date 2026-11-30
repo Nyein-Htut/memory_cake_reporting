@@ -3167,6 +3167,7 @@ async function renderIncomeReportPDF(opts) {
         pdf.text(String(r.payment_date || '-'), xPaidOn, textMidY);
         const methodLabel = r.payment_method === 'cash' ? 'Cash'
             : r.payment_method === 'kpay' ? 'KPay'
+            : r.payment_method === 'kyopay' ? 'Kyo Pay'
             : (r.payment_method ? 'Other' : '-');
         pdf.setTextColor(120, 113, 108);
         pdf.text(methodLabel, xMethodEnd, textMidY, { align: 'right' });
