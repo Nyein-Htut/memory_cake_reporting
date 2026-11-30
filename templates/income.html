@@ -185,8 +185,8 @@
             <div class="w-[74px] sm:w-24 text-right shrink-0">
                 <div class="text-[10px] sm:text-[11px] font-semibold whitespace-nowrap" style="color:#1f8f69;">{{ r.payment_date or '—' }}</div>
                 {% if r.payment_method %}
-                <span class="mc-method" style="--c: {{ '#34b88a' if r.payment_method == 'cash' else ('#5aa9e6' if r.payment_method == 'kpay' else '#f0c05a') }};">
-                    {% if r.payment_method == 'cash' %}Cash{% elif r.payment_method == 'kpay' %}KPay{% else %}Other{% endif %}
+                <span class="mc-method" style="--c: {{ '#34b88a' if r.payment_method == 'cash' else ('#5aa9e6' if r.payment_method == 'kpay' else ('#a77bf0' if r.payment_method == 'kyopay' else '#f0c05a')) }};">
+                    {% if r.payment_method == 'cash' %}Cash{% elif r.payment_method == 'kpay' %}KPay{% elif r.payment_method == 'kyopay' %}Kyo Pay{% else %}Other{% endif %}
                 </span>
                 {% endif %}
             </div>
