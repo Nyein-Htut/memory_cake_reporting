@@ -74,9 +74,11 @@ class Order(db.Model):
     delivery_fee = db.Column(db.Text, default='')
     is_paid = db.Column(db.Boolean, nullable=False, default=False)
     payment_date = db.Column(db.String(50), default='')
-    payment_method = db.Column(db.String(20), default='')   # <-- this line
+    payment_method = db.Column(db.String(20), default='')   # cash / kpay / other / kyopay
     is_delivered = db.Column(db.Boolean, nullable=False, default=False)  
     is_folded = db.Column(db.Boolean, nullable=False, default=False)  
+    kyo_pay_id = db.Column(db.Integer, db.ForeignKey('kyo_pays.id'), nullable=True)   # set when paid from a Kyo Pay balance
+    kyo_pay = db.relationship('KyoPay', foreign_keys=[kyo_pay_id])
     items = db.relationship(
         'OrderItem',
         backref='order',
@@ -136,6 +138,16 @@ class StaffFunding(db.Model):
     amount = db.Column(db.Integer, nullable=False, default=0)
     remarks = db.Column(db.Text, default='')
     recorded_by_role = db.Column(db.String(20), default='')
+    created_at = db.Column(db.DateTime, default=lambda: get_myanmar_now().replace(tzinfo=None))
+
+class KyoPay(db.Model):
+    """A prepayment ("paid in advance") from a source. Its remaining balance is
+    amount minus the totals of the paid orders linked to it via Order.kyo_pay_id."""
+    __tablename__ = 'kyo_pays'
+    id = db.Column(db.Integer, primary_key=True)
+    date = db.Column(db.String(50), nullable=False, default=lambda: get_myanmar_now().strftime('%Y-%m-%d'))
+    source = db.Column(db.String(100), nullable=False, default='-')
+    amount = db.Column(db.Integer, nullable=False, default=0)
     created_at = db.Column(db.DateTime, default=lambda: get_myanmar_now().replace(tzinfo=None))
 
 NAWADAY_SOURCE = 'Nawaday Flower Shop'
@@ -1330,8 +1342,8 @@ def run_migration():
     results = []
 
     # Ensures any brand-new tables defined as SQLAlchemy models (e.g. the
-    # expense_categories / expense_subcategories / expenses tables) get
-    # created. This is a no-op for tables that already exist, so it's safe
+    # expense_categories / expense_subcategories / expenses / kyo_pays tables)
+    # get created. This is a no-op for tables that already exist, so it's safe
     # to run alongside the column-level ALTER TABLE migration below.
     try:
         db.create_all()
@@ -1348,6 +1360,7 @@ def run_migration():
             ('payment_date', 'TEXT', "''"),
             ('delivery_fee', 'TEXT', "''"),
             ('payment_method', 'TEXT', "''"),
+            ('kyo_pay_id', 'INTEGER', 'NULL'),
         ]:
             try:
                 table = 'order_items' if col in ('image_url', 'flower_image_url') else 'orders'
@@ -1365,17 +1378,31 @@ def toggle_payment(order_id):
     data = request.get_json(silent=True) or {}
     is_paid = bool(data.get('is_paid'))
     custom_date = (data.get('payment_date') or '').strip()
+    pm = (data.get('payment_method') or '').strip().lower() if is_paid else ''
+
+    # Paying from a Kyo Pay balance: the chosen entry must exist and still
+    # have enough remaining balance to cover this order's total price.
+    kyo_pay = None
+    if is_paid and pm == 'kyopay':
+        try:
+            kyo_pay = KyoPay.query.get(int(data.get('kyo_pay_id')))
+        except (TypeError, ValueError):
+            kyo_pay = None
+        if not kyo_pay:
+            db.session.remove()
+            return jsonify({'success': False, 'error': 'Kyo Pay 记录不存在'}), 400
+        used = _kyo_pay_used(kyo_pay.id, exclude_order_id=order.id)
+        if (kyo_pay.amount or 0) - used < (order.total_price or 0):
+            db.session.remove()
+            return jsonify({'success': False, 'error': 'Kyo Pay 余额不足'}), 400
 
     order.is_paid = is_paid
     order.payment_date = (custom_date or get_myanmar_now().strftime('%Y-%m-%d')) if is_paid else ''
     if 'delivery_fee' in data:
         order.delivery_fee = (data.get('delivery_fee') or '').strip()
 
-    if is_paid:
-        pm = (data.get('payment_method') or '').strip().lower()
-        order.payment_method = pm if pm in ('cash', 'kpay', 'other') else ''
-    else:
-        order.payment_method = ''
+    order.payment_method = pm if pm in ('cash', 'kpay', 'other', 'kyopay') else ''
+    order.kyo_pay_id = kyo_pay.id if kyo_pay else None
 
     try:
         db.session.commit()
@@ -1689,7 +1716,7 @@ def income_export():
     for r in data['rows']:
         writer.writerow([
             r['date'], r['customer'], r['price'], r['delivery_fee'],
-            r['payment_date'], r['payment_method']
+            r['payment_date'], ('Kyo Pay' if r['payment_method'] == 'kyopay' else r['payment_method'])
         ])
     writer.writerow([])
 
@@ -1727,6 +1754,126 @@ def api_income_data():
     }
     db.session.remove()
     return jsonify(payload)
+
+# ==========================================
+# KYO PAY (paid in advance)
+# ==========================================
+def _kyo_pay_used(kyo_pay_id, exclude_order_id=None):
+    """Total price of paid orders already charged to this Kyo Pay entry."""
+    q = db.session.query(db.func.coalesce(db.func.sum(Order.total_price), 0)).filter(
+        Order.kyo_pay_id == kyo_pay_id, Order.is_paid == True
+    )
+    if exclude_order_id:
+        q = q.filter(Order.id != exclude_order_id)
+    return int(q.scalar() or 0)
+
+def _kyo_pay_entries(with_orders=False):
+    """All Kyo Pay entries (newest first) with used / remaining computed in a
+    single orders query. With with_orders=True each entry also lists the paid
+    orders drawn from it (shown on the Balance page)."""
+    rows = (
+        db.session.query(Order.kyo_pay_id, Order.id, Order.customer, Order.date, Order.total_price)
+        .filter(Order.kyo_pay_id.isnot(None), Order.is_paid == True)
+        .order_by(Order.date.desc(), Order.id.desc())
+        .all()
+    )
+    used, linked = {}, {}
+    for kp_id, oid, customer, odate, total in rows:
+        used[kp_id] = used.get(kp_id, 0) + (total or 0)
+        linked.setdefault(kp_id, []).append(
+            {'order_id': oid, 'customer': customer, 'date': odate, 'price': total or 0}
+        )
+
+    entries = []
+    for kp in KyoPay.query.order_by(KyoPay.date.desc(), KyoPay.id.desc()).all():
+        u = used.get(kp.id, 0)
+        e = {
+            'id': kp.id,
+            'date': kp.date,
+            'source': kp.source,
+            'amount': kp.amount or 0,
+            'used': u,
+            'remaining': (kp.amount or 0) - u,
+        }
+        if with_orders:
+            e['orders'] = linked.get(kp.id, [])
+        entries.append(e)
+    return entries
+
+def _kyo_redirect(return_qs=None):
+    if request.values.get('next') == 'balance':
+        return redirect(url_for('balance_view'))
+    return _role_home_redirect(return_qs)
+
+@app.route('/kyo_pay/add', methods=['POST'])
+@manager_required
+def add_kyo_pay():
+    date = request.form.get('date') or get_myanmar_now().strftime('%Y-%m-%d')
+    source = (request.form.get('source') or '').strip()
+    try:
+        amount = int(request.form.get('amount') or 0)
+    except (ValueError, TypeError):
+        amount = 0
+
+    if not source or amount <= 0:
+        flash('请选择来源并输入金额。/ Source and amount are required.', 'error')
+    else:
+        db.session.add(KyoPay(date=date, source=source, amount=amount))
+        db.session.commit()
+        flash('Kyo Pay 已记录。/ Kyo Pay recorded.')
+    db.session.remove()
+    return _kyo_redirect(request.form.get('return_qs', ''))
+
+@app.route('/kyo_pay/edit/<int:kyo_id>', methods=['POST'])
+@manager_required
+def edit_kyo_pay(kyo_id):
+    kp = KyoPay.query.get_or_404(kyo_id)
+    source = (request.form.get('source') or '').strip()
+    try:
+        amount = int(request.form.get('amount') or 0)
+    except (ValueError, TypeError):
+        amount = 0
+
+    used = _kyo_pay_used(kp.id)
+    if not source or amount <= 0:
+        flash('请选择来源并输入金额。/ Source and amount are required.', 'error')
+    elif amount < used:
+        flash(f'金额不能低于已使用的 {used:,} MMK。/ Amount cannot be below what is already used.', 'error')
+    else:
+        kp.date = request.form.get('date') or kp.date
+        kp.source = source
+        kp.amount = amount
+        db.session.commit()
+        flash('Kyo Pay 已更新。/ Kyo Pay updated.')
+    db.session.remove()
+    return _kyo_redirect(request.form.get('return_qs', ''))
+
+@app.route('/kyo_pay/delete/<int:kyo_id>', methods=['GET', 'POST'])
+@manager_required
+def delete_kyo_pay(kyo_id):
+    kp = KyoPay.query.get_or_404(kyo_id)
+    if Order.query.filter(Order.kyo_pay_id == kp.id).count() > 0:
+        flash('此 Kyo Pay 已用于订单，无法删除。/ Already used by orders, cannot delete.', 'error')
+    else:
+        try:
+            db.session.delete(kp)
+            db.session.commit()
+            flash('Kyo Pay 已删除。/ Kyo Pay deleted.')
+        except Exception as e:
+            db.session.rollback()
+            print("DELETE KYO PAY ERROR:", e)
+            flash('删除失败，请重试。/ Failed to delete.', 'error')
+    db.session.remove()
+    return redirect(url_for('balance_view'))
+
+@app.route('/api/kyo_pay_list')
+@manager_required
+def api_kyo_pay_list():
+    """Entries that still have balance left — feeds the picker on the order card."""
+    db.session.remove()
+    entries = [e for e in _kyo_pay_entries() if e['remaining'] > 0]
+    db.session.remove()
+    return jsonify({'entries': entries})
 
 # ==========================================
 # EXPENSES
@@ -2255,6 +2402,10 @@ def balance_view():
 
     entries_desc = list(reversed(period_entries))  # newest first for display
 
+    # Kyo Pay prepayments — manager only (staff never see payments)
+    kyo_pays = _kyo_pay_entries(with_orders=True) if not is_staff else []
+    kyo_total_remaining = sum(k['remaining'] for k in kyo_pays)
+
     db.session.remove()
     return render_template(
         'balance.html', active_page='balance',
@@ -2265,6 +2416,7 @@ def balance_view():
         period_in=period_in, period_out=period_out,
         starting_balance=starting_balance, ending_balance=ending_balance,
         entries=entries_desc,
+        kyo_pays=kyo_pays, kyo_total_remaining=kyo_total_remaining,
         filter_action=url_for('balance_view')
     )
 
