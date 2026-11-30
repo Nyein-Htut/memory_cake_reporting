@@ -1680,13 +1680,19 @@ def income_view():
 
     data = _compute_income_rows(selected_month, date_basis)
 
+    # Kyo Pay prepayments with balance still left (not part of income, shown separately)
+    kyo_pays = [k for k in _kyo_pay_entries() if k['remaining'] > 0]
+    kyo_total_remaining = sum(k['remaining'] for k in kyo_pays)
+
     db.session.remove()
     return render_template(
         'income.html', active_page='income',
         selected_month=selected_month, date_basis=date_basis, rows=data['rows'],
         total_income=data['total_income'],
         total_cake_price=data['total_cake_price'],
-        total_delivery_fee=data['total_delivery_fee']
+        total_delivery_fee=data['total_delivery_fee'],
+        kyo_pays=kyo_pays, kyo_total_remaining=kyo_total_remaining
+    )
     )
 
 @app.route('/income/export')
