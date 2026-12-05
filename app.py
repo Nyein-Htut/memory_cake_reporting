@@ -1693,7 +1693,6 @@ def income_view():
         total_delivery_fee=data['total_delivery_fee'],
         kyo_pays=kyo_pays, kyo_total_remaining=kyo_total_remaining
     )
-    )
 
 @app.route('/income/export')
 @manager_required
