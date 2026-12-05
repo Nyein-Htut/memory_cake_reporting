@@ -89,6 +89,51 @@
         </div>
     </header>
 
+    <!-- Kyo Pay -->
+    <div class="mc-card overflow-hidden">
+        <div class="px-4 py-3 bg-violet-50/60 border-b border-violet-100 flex items-center justify-between gap-3">
+            <h3 class="text-xs font-bold text-violet-800 uppercase tracking-wider">Kyo Pay 预付款</h3>
+            <span class="text-[11px] font-bold text-violet-700 font-numeric">剩余 {{ "{:,}".format(kyo_total_remaining) }} MMK</span>
+        </div>
+        <div class="divide-y divide-stone-50">
+        {% for kp in kyo_pays %}
+            {% set pct = (kp.used / kp.amount * 100) if kp.amount else 0 %}
+            <div class="px-4 py-3.5 space-y-2">
+                <div class="flex items-start gap-3">
+                    <div class="min-w-0 flex-1">
+                        <div class="text-sm font-semibold text-stone-900">{{ kp.source }}</div>
+                        <div class="text-[11px] text-stone-400 font-numeric mt-0.5">{{ kp.date }}</div>
+                    </div>
+                    <div class="text-right shrink-0 font-numeric">
+                        <div class="text-sm font-bold text-violet-700">{{ "{:,}".format(kp.amount) }}</div>
+                        <div class="text-[10px] text-stone-400">
+                            已用 {{ "{:,}".format(kp.used) }} · 剩余
+                            <b class="{% if kp.remaining > 0 %}text-emerald-700{% else %}text-stone-400{% endif %}">{{ "{:,}".format(kp.remaining) }}</b>
+                        </div>
+                    </div>
+                    <div class="flex items-center gap-1 shrink-0">
+                        <button type="button" class="kyo-edit-btn text-stone-400 hover:text-stone-700 cursor-pointer text-sm px-1"
+                            data-id="{{ kp.id }}" data-date="{{ kp.date }}" data-source="{{ kp.source }}" data-amount="{{ kp.amount }}">✏️</button>
+                        <button type="button" class="kyo-delete-btn text-rose-400 hover:text-rose-600 cursor-pointer text-sm px-1"
+                            data-id="{{ kp.id }}">🗑️</button>
+                    </div>
+                </div>
+                <div class="h-1.5 rounded-full bg-stone-100 overflow-hidden">
+                    <div class="h-full rounded-full bg-violet-500" style="width: {{ [pct, 100] | min }}%;"></div>
+                </div>
+                {% for o in kp.orders %}
+                <div class="flex justify-between gap-3 text-[11px] text-stone-500">
+                    <span class="truncate">{{ o.date }} · {{ o.customer }}</span>
+                    <span class="font-numeric shrink-0">-{{ "{:,}".format(o.price) }}</span>
+                </div>
+                {% endfor %}
+            </div>
+        {% else %}
+            <div class="text-center py-8 text-stone-400 italic text-sm">暂无 Kyo Pay 预付款记录。</div>
+        {% endfor %}
+        </div>
+    </div>
+
     <!-- Export buttons -->
     <div class="flex flex-nowrap gap-2">
         <a id="incomeCsvExportBtn"
@@ -141,39 +186,7 @@
             </div>
         </div>
     </div>
-    <!-- Kyo Pay remaining balance (prepaid, not counted as income) -->
-    <div class="mc-card overflow-hidden">
-        <div class="px-4 py-3 flex items-center justify-between gap-3" style="background:#f8f5ff;border-bottom:1px solid #ddd0fb;">
-            <div class="flex items-center gap-2">
-                <span class="mc-mini-ico" style="--c:#a77bf0;">💳</span>
-                <h4 class="text-[10px] sm:text-[11px] font-bold tracking-wider text-violet-800 uppercase">Kyo Pay 剩余余额</h4>
-            </div>
-            <div class="flex items-baseline gap-1">
-                <span class="text-base sm:text-xl font-extrabold text-violet-700 font-numeric">{{ "{:,}".format(kyo_total_remaining) }}</span>
-                <span class="text-[9px] sm:text-[10px] font-semibold text-violet-400">MMK</span>
-            </div>
-        </div>
-        {% for kp in kyo_pays %}
-        {% set pct = (kp.used / kp.amount * 100) if kp.amount else 0 %}
-        <div class="px-4 py-2.5 border-b border-stone-50 last:border-0 space-y-1.5">
-            <div class="flex items-center justify-between gap-3">
-                <div class="min-w-0">
-                    <div class="text-[12px] font-semibold text-stone-900 truncate">{{ kp.source }}</div>
-                    <div class="text-[10px] text-stone-400 font-numeric">{{ kp.date }}</div>
-                </div>
-                <div class="text-right shrink-0 font-numeric">
-                    <div class="text-[12px] font-extrabold text-emerald-700">{{ "{:,}".format(kp.remaining) }}</div>
-                    <div class="text-[9px] text-stone-400">共 {{ "{:,}".format(kp.amount) }} · 已用 {{ "{:,}".format(kp.used) }}</div>
-                </div>
-            </div>
-            <div class="h-1 rounded-full bg-stone-100 overflow-hidden">
-                <div class="h-full rounded-full bg-violet-500" style="width: {{ [pct, 100] | min }}%;"></div>
-            </div>
-        </div>
-        {% else %}
-        <div class="text-center py-6 text-stone-400 italic text-xs">暂无剩余 Kyo Pay 余额。</div>
-        {% endfor %}
-    </div>
+
     <!-- Compact row list — no horizontal scroll on mobile -->
     <div class="mc-card overflow-hidden">
 
@@ -229,6 +242,18 @@
         {% endfor %}
     </div>
 </div>
+
+{% with kp_solo = true, kp_next = 'income' %}{% include 'partials/kyo_pay_quick_add.html' %}{% endwith %}
+<script>
+document.addEventListener('click', function (e) {
+    const eb = e.target.closest('.kyo-edit-btn');
+    if (eb) { kpOpenEdit(eb.dataset.id, eb.dataset.date, eb.dataset.source, eb.dataset.amount); return; }
+    const db = e.target.closest('.kyo-delete-btn');
+    if (db && confirm('确认删除此 Kyo Pay 记录吗？')) {
+        window.location.href = `/kyo_pay/delete/${db.dataset.id}`;
+    }
+});
+</script>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script>
