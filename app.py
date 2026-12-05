@@ -1681,7 +1681,7 @@ def income_view():
     data = _compute_income_rows(selected_month, date_basis)
 
     # Kyo Pay prepayments with balance still left (not part of income, shown separately)
-    kyo_pays = [k for k in _kyo_pay_entries() if k['remaining'] > 0]
+    kyo_pays = _kyo_pay_entries(with_orders=True)
     kyo_total_remaining = sum(k['remaining'] for k in kyo_pays)
 
     db.session.remove()
@@ -1806,8 +1806,8 @@ def _kyo_pay_entries(with_orders=False):
     return entries
 
 def _kyo_redirect(return_qs=None):
-    if request.values.get('next') == 'balance':
-        return redirect(url_for('balance_view'))
+    if request.values.get('next') == 'income':
+        return redirect(url_for('income_view'))
     return _role_home_redirect(return_qs)
 
 @app.route('/kyo_pay/add', methods=['POST'])
@@ -1869,7 +1869,7 @@ def delete_kyo_pay(kyo_id):
             print("DELETE KYO PAY ERROR:", e)
             flash('删除失败，请重试。/ Failed to delete.', 'error')
     db.session.remove()
-    return redirect(url_for('balance_view'))
+    return redirect(url_for('income_view'))
 
 @app.route('/api/kyo_pay_list')
 @manager_required
