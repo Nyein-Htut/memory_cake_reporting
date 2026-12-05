@@ -5,7 +5,8 @@
     'Iris':                '#5aa9e6',
     'Ama Gyi':             '#a77bf0',
     'Ama Nge':             '#f0c05a',
-    'Nawaday Flower Shop': '#e86a92',
+    'Nice Flower Shop':       '#e86a92',
+    'Tian Tian Flower Shop':  '#f08a3c',
     'Khaing Win Kyi':      '#3fb6c9',
     'Other':               '#8a94a6'
 } %}
@@ -156,7 +157,7 @@
                     {{ "{:,}".format(order.total_price) }} MMK
                 </div>
 
-                {% if order.source == 'Nawaday Flower Shop' %}
+                {% if order.source in ['Nice Flower Shop', 'Tian Tian Flower Shop'] %}
                 {% set gross_total = order.items | sum(attribute='price') %}
                 <div style="font-size:10.5px;font-weight:700;margin-top:2px;text-align:right;color:#e86a92;">
                     🌸 -10% · {% if readonly %}မူလ{% else %}原价{% endif %} {{ "{:,}".format(gross_total) }}
