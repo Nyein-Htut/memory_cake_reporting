@@ -150,14 +150,23 @@ class KyoPay(db.Model):
     amount = db.Column(db.Integer, nullable=False, default=0)
     created_at = db.Column(db.DateTime, default=lambda: get_myanmar_now().replace(tzinfo=None))
 
-NAWADAY_SOURCE = 'Nawaday Flower Shop'
+NAWADAY_SOURCE = 'Nice Flower Shop'
 NAWADAY_DISCOUNT_PERCENT = 10
+
+TIAN_SOURCE = 'Tian Tian Flower Shop'
+TIAN_DISCOUNT_PERCENT = 10
 
 def _apply_source_discount(source, gross):
     """Order total after source-based discount. Integer MMK, rounded to nearest."""
     gross = int(gross or 0)
-    if (source or '').strip() == NAWADAY_SOURCE:
+    source = (source or '').strip()
+
+    if source == NAWADAY_SOURCE:
         return (gross * (100 - NAWADAY_DISCOUNT_PERCENT) + 50) // 100
+
+    if source == TIAN_SOURCE:
+        return (gross * (100 - TIAN_DISCOUNT_PERCENT) + 50) // 100
+
     return gross
     
 # ==========================================
