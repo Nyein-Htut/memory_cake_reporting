@@ -315,42 +315,59 @@
      let dailyExportLabel = {{ period_value | tojson | safe }};
 
       async function runDailyPdfExport() {
-        const btn = document.getElementById('pdfExportBtn');
-        const original = btn.textContent;
-        btn.disabled = true;
-        btn.textContent = '加载中…';
-        try {
-            const exportParams = { ...dailyExportParams };
+    const btn = document.getElementById('pdfExportBtn');
+    const original = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = '加载中…';
+    try {
+        const exportParams = { ...dailyExportParams };
 
-            // Paid/Unpaid is a client-side filter in daily_records.html.
-            // Use its actual state directly instead of trying to infer it from
-            // button classes/text.
-            if (typeof dailyPaidFilter !== 'undefined' && dailyPaidFilter !== 'all') {
-                exportParams.status = dailyPaidFilter;
-            } else {
-                delete exportParams.status;
-            }
-
-            const data = await fetchOrdersForExport(exportParams);
-            await renderOrderCardsPDF({
-                ordersByDay: data.orders_by_day,
-                filename: `Memory_Cake_Orders_${dailyExportLabel}.pdf`,
-                showPayment: {{ show_payment | tojson | safe }},
-                emptyMessage: `No orders found for ${dailyExportLabel}.`,
-                periodLabel: dailyExportLabel,
-                onProgress: (loaded, total) => {
-                    btn.textContent = total ? `生成中… (${loaded}/${total})` : '生成中…';
-                }
-            });
-        } catch (err) {
-            alert('PDF 导出失败，请重试。\n' + (err.message || ''));
-            console.error(err);
-        } finally {
-            btn.disabled = false;
-            btn.textContent = original;
+        if (typeof dailyPaidFilter !== 'undefined' && dailyPaidFilter !== 'all') {
+            exportParams.status = dailyPaidFilter;
+        } else {
+            delete exportParams.status;
         }
-     }
 
+        const data = await fetchOrdersForExport(exportParams);
+
+        // Keep only the orders currently visible on screen, so client-side
+        // filters (search, delivered, paid, source) are all respected.
+        const visibleIds = new Set(
+            Array.from(document.querySelectorAll('#ordersRoot .order-card:not(.hidden)'))
+                .filter(card => !card.closest('.day-group.hidden'))
+                .map(card => card.id.replace('order-card-', ''))
+        );
+
+        const filteredDays = (data.orders_by_day || [])
+            .map(g => {
+                const orders = (g.orders || []).filter(o => visibleIds.has(String(o.id)));
+                return {
+                    ...g,
+                    orders,
+                    order_count: orders.length,
+                    day_total: orders.reduce((sum, o) => sum + Number(o.total_price || 0), 0)
+                };
+            })
+            .filter(g => g.orders.length > 0);
+
+        await renderOrderCardsPDF({
+            ordersByDay: filteredDays,
+            filename: `Memory_Cake_Orders_${dailyExportLabel}.pdf`,
+            showPayment: {{ show_payment | tojson | safe }},
+            emptyMessage: `No orders found for ${dailyExportLabel}.`,
+            periodLabel: dailyExportLabel,
+            onProgress: (loaded, total) => {
+                btn.textContent = total ? `生成中… (${loaded}/${total})` : '生成中…';
+            }
+        });
+    } catch (err) {
+        alert('PDF 导出失败，请重试。\n' + (err.message || ''));
+        console.error(err);
+    } finally {
+        btn.disabled = false;
+        btn.textContent = original;
+    }
+}
         function exportTableToCSV() {
             const cards = Array.from(document.querySelectorAll('#ordersRoot .order-card'));
             if (cards.length === 0) {
