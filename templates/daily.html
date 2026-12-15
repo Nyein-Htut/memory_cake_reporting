@@ -262,12 +262,35 @@
         <section class="bg-white mb-12 section-card dashboard-section">
             <div class="mc-dash-strip"></div>
             <div class="section-glow dashboard-glow"></div>
-            <div class="mc-dash-header p-5 flex justify-between items-center no-print font-sans relative z-10">
-                <h2 class="section-title text-white">
-                    <span class="section-icon">📊</span>
-                    流水汇总看板
-                </h2>
-            </div>
+           <div class="mc-dash-header p-5 flex justify-between items-center no-print font-sans relative z-10">
+    <h2 class="section-title text-white">
+        <span class="section-icon">📊</span>
+        流水汇总看板
+    </h2>
+    <div id="mcBannerMonth" class="text-right text-white leading-tight shrink-0 ml-3">
+        <div id="mcBannerMonthLabel" class="text-[9px] uppercase tracking-wider opacity-60">&nbsp;</div>
+        <div class="text-[11px] sm:text-xs">收入 <strong id="mcBannerIncome" class="text-emerald-300">…</strong></div>
+        <div class="text-[11px] sm:text-xs">支出 <strong id="mcBannerExpense" class="text-rose-300">…</strong></div>
+    </div>
+</div>
+<script>
+(function () {
+    // Current month in Myanmar time (UTC+6:30), independent of the viewer's device clock
+    var d = new Date(Date.now() + 6.5 * 3600 * 1000);
+    var ym = d.toISOString().slice(0, 7);
+    var fmt = function (n) { return Math.round(n || 0).toLocaleString('en-US'); };
+    var set = function (id, v) { var el = document.getElementById(id); if (el) el.textContent = v; };
+    set('mcBannerMonthLabel', ym);
+    fetch('/api/income_data?date_basis=order&month=' + ym, { credentials: 'same-origin' })
+        .then(function (r) { return r.json(); })
+        .then(function (j) { set('mcBannerIncome', fmt(j.total_cake_price)); })
+        .catch(function () { set('mcBannerIncome', '-'); });
+    fetch('/api/expense_breakdown?view=month&month=' + ym, { credentials: 'same-origin' })
+        .then(function (r) { return r.json(); })
+        .then(function (j) { set('mcBannerExpense', fmt(j.total_expenses)); })
+        .catch(function () { set('mcBannerExpense', '-'); });
+})();
+</script>
 
             {% include 'partials/daily_records.html' %}
         </section>
