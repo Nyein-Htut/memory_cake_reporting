@@ -281,14 +281,14 @@
     var fmt = function (n) { return Math.round(n || 0).toLocaleString('en-US'); };
     var set = function (id, v) { var el = document.getElementById(id); if (el) el.textContent = v; };
     set('mcBannerMonthLabel', ym);
-    fetch('/api/income_data?date_basis=order&month=' + ym, { credentials: 'same-origin' })
-        .then(function (r) { return r.json(); })
-        .then(function (j) { set('mcBannerIncome', fmt(j.total_cake_price)); })
-        .catch(function () { set('mcBannerIncome', '-'); });
-    fetch('/api/expense_breakdown?view=month&month=' + ym, { credentials: 'same-origin' })
-        .then(function (r) { return r.json(); })
-        .then(function (j) { set('mcBannerExpense', fmt(j.total_expenses)); })
-        .catch(function () { set('mcBannerExpense', '-'); });
+    fetch('/api/income_data?date_basis=paid&month=' + ym, { credentials: 'same-origin' })
+    .then(function (r) { return r.json(); })
+    .then(function (j) { set('mcBannerIncome', fmt(j.total_income)); })
+    .catch(function () { set('mcBannerIncome', '-'); });
+fetch('/api/expense_breakdown?view=month&month=' + ym, { credentials: 'same-origin' })
+    .then(function (r) { return r.json(); })
+    .then(function (j) { set('mcBannerExpense', fmt(j.total_all_expenses)); })
+    .catch(function () { set('mcBannerExpense', '-'); });
 })();
 </script>
 
