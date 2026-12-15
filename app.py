@@ -2345,6 +2345,8 @@ def _build_expense_breakdown(view_mode, filter_value):
         Expense.query.options(joinedload(Expense.category), joinedload(Expense.subcategory)),
         Expense.date, view_mode, filter_value
     )
+    all_expenses = q.all()
+    total_all = sum(e.price or 0 for e in all_expenses)
     expenses = [e for e in q.all() if not (e.category and e.category.flag == 1)]
     total = sum(e.price or 0 for e in expenses)
 
@@ -2372,8 +2374,8 @@ def _build_expense_breakdown(view_mode, filter_value):
             'subcategories': subs,
         })
     breakdown.sort(key=lambda c: c['total'], reverse=True)
-    return {'total_expenses': total, 'expense_count': len(expenses), 'category_breakdown': breakdown}
-
+    return {'total_expenses': total, 'total_all_expenses': total_all,
+            'expense_count': len(expenses), 'category_breakdown': breakdown}
 
 @app.route('/api/expense_breakdown')
 @manager_required
