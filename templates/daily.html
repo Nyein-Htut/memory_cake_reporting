@@ -275,20 +275,41 @@
 </div>
 <script>
 (function () {
-    // Current month in Myanmar time (UTC+6:30), independent of the viewer's device clock
-    var d = new Date(Date.now() + 6.5 * 3600 * 1000);
-    var ym = d.toISOString().slice(0, 7);
     var fmt = function (n) { return Math.round(n || 0).toLocaleString('en-US'); };
     var set = function (id, v) { var el = document.getElementById(id); if (el) el.textContent = v; };
-    set('mcBannerMonthLabel', ym);
-    fetch('/api/income_data?date_basis=paid&month=' + ym, { credentials: 'same-origin' })
-    .then(function (r) { return r.json(); })
-    .then(function (j) { set('mcBannerIncome', fmt(j.total_income)); })
-    .catch(function () { set('mcBannerIncome', '-'); });
-fetch('/api/expense_breakdown?view=month&month=' + ym, { credentials: 'same-origin' })
-    .then(function (r) { return r.json(); })
-    .then(function (j) { set('mcBannerExpense', fmt(j.total_all_expenses)); })
-    .catch(function () { set('mcBannerExpense', '-'); });
+    var reqId = 0;
+
+    window.updateBannerSummary = function () {
+        var s = (window.mcCaptureFilterState && window.mcCaptureFilterState()) || {};
+        var params = new URLSearchParams({
+            view: s.view || 'month',
+            day: s.day || '',
+            month: s.month || '',
+            year: s.year || '',
+            from: s.from || '',
+            to: s.to || ''
+        });
+
+        var my = ++reqId;
+        set('mcBannerIncome', '…');
+        set('mcBannerExpense', '…');
+
+        fetch('/api/period_summary?' + params.toString(), { credentials: 'same-origin' })
+            .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
+            .then(function (j) {
+                if (my !== reqId) return;   // a newer filter change superseded this one
+                set('mcBannerMonthLabel', j.label);
+                set('mcBannerIncome', fmt(j.total_income));
+                set('mcBannerExpense', fmt(j.total_expenses));
+            })
+            .catch(function () {
+                if (my !== reqId) return;
+                set('mcBannerIncome', '-');
+                set('mcBannerExpense', '-');
+            });
+    };
+
+    document.addEventListener('DOMContentLoaded', window.updateBannerSummary);
 })();
 </script>
 
