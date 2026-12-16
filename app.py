@@ -1519,6 +1519,7 @@ def spreadsheet():
     )
 
 @app.route("/api/update-cell", methods=["POST"])
+@manager_required
 def update_cell():
 
     data = request.json
