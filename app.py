@@ -374,10 +374,13 @@ _fetch_orders_grouped_by_day = _fetch_orders_for_period
 _fetch_orders_for_export = _fetch_orders_for_period
 
 def _apply_period_filter(query, date_column, mode, value):
-    """Applies the same day/month/year date filter used across Daily
+    """Applies the same day/month/year/range date filter used across Daily
     Records, Expenses, and Monthly Report to any query + date column."""
     if mode == 'day' and value:
         return query.filter(date_column == value)
+    elif mode == 'range' and value:
+        date_from, _, date_to = value.partition('..')
+        return query.filter(date_column >= date_from, date_column <= date_to)
     elif mode in ('month', 'year') and value:
         return query.filter(date_column.like(f"{value}%"))
     return query
@@ -2383,6 +2386,49 @@ def api_expense_breakdown():
     db.session.remove()
     view_mode, filter_value, _d, _m, _y = _parse_daily_filters('month')
     payload = {'view': view_mode, 'value': filter_value, **_build_expense_breakdown(view_mode, filter_value)}
+    db.session.remove()
+    return jsonify(payload)
+
+@app.route('/api/period_summary')
+@manager_required
+def api_period_summary():
+    """Income (paid orders by payment date, cake + delivery fee) and total
+    expenses for whatever Daily Records filter is active. Feeds the banner."""
+    db.session.remove()
+
+    view = (request.args.get('view') or 'month').strip()
+    if view not in ('day', 'month', 'year', 'range'):
+        view = 'month'
+
+    now = get_myanmar_now()
+    day = (request.args.get('day') or '').strip() or now.strftime('%Y-%m-%d')
+    month = (request.args.get('month') or '').strip() or now.strftime('%Y-%m')
+    year = (request.args.get('year') or '').strip() or now.strftime('%Y')
+
+    if view == 'range':
+        a, b = _parse_range_args((request.args.get('from') or '').strip(),
+                                 (request.args.get('to') or '').strip())
+        value = f"{a}..{b}"
+        label = f"{a} → {b}"
+    else:
+        value = {'day': day, 'month': month, 'year': year}[view]
+        label = value
+
+    paid_q = _apply_period_filter(
+        Order.query.filter(Order.is_paid == True),
+        Order.payment_date, view, value
+    )
+    total_income = sum(
+        (o.total_price or 0) + _parse_fee_amount(o.delivery_fee)
+        for o in paid_q.all()
+    )
+    total_expenses = _build_expense_breakdown(view, value)['total_all_expenses']
+
+    payload = {
+        'label': label,
+        'total_income': total_income,
+        'total_expenses': total_expenses,
+    }
     db.session.remove()
     return jsonify(payload)
     
