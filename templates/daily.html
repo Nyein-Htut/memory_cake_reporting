@@ -271,12 +271,20 @@
         <div id="mcBannerMonthLabel" class="text-[9px] uppercase tracking-wider opacity-60">&nbsp;</div>
         <div class="text-[11px] sm:text-xs">收入 <strong id="mcBannerIncome" class="text-emerald-300">…</strong></div>
         <div class="text-[11px] sm:text-xs">支出 <strong id="mcBannerExpense" class="text-rose-300">…</strong></div>
+<div class="text-[11px] sm:text-xs border-t border-white/20 mt-0.5 pt-0.5">结余 <strong id="mcBannerNet" class="text-sky-300">…</strong></div>
     </div>
 </div>
 <script>
 (function () {
     var fmt = function (n) { return Math.round(n || 0).toLocaleString('en-US'); };
     var set = function (id, v) { var el = document.getElementById(id); if (el) el.textContent = v; };
+    var setNet = function (text, isLoss) {
+        var el = document.getElementById('mcBannerNet');
+        if (!el) return;
+        el.textContent = text;
+        el.classList.toggle('text-amber-300', isLoss);
+        el.classList.toggle('text-sky-300', !isLoss);
+    };
     var reqId = 0;
 
     window.updateBannerSummary = function () {
@@ -293,19 +301,23 @@
         var my = ++reqId;
         set('mcBannerIncome', '…');
         set('mcBannerExpense', '…');
+        setNet('…', false);
 
         fetch('/api/period_summary?' + params.toString(), { credentials: 'same-origin' })
             .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
             .then(function (j) {
                 if (my !== reqId) return;   // a newer filter change superseded this one
+                var net = (j.total_income || 0) - (j.total_expenses || 0);
                 set('mcBannerMonthLabel', j.label);
                 set('mcBannerIncome', fmt(j.total_income));
                 set('mcBannerExpense', fmt(j.total_expenses));
+                setNet(fmt(net), net < 0);
             })
             .catch(function () {
                 if (my !== reqId) return;
                 set('mcBannerIncome', '-');
                 set('mcBannerExpense', '-');
+                setNet('-', false);
             });
     };
 
