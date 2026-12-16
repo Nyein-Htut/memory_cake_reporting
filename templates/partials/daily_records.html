@@ -2127,7 +2127,10 @@ async function refreshDailyRecords() {
             '',
             url
         );
-
+       
+        if (window.updateBannerSummary) {
+            window.updateBannerSummary();
+        }
 
         if (
             window.updateDailyOrderFilters
