@@ -3557,74 +3557,90 @@ document.addEventListener('DOMContentLoaded', function () {
     </main>
 
 
+<!-- Mobile horizontal swipe navigation -->
 <script>
-/* Mobile horizontal swipe navigation between the existing menu pages.
-   This only adds gesture navigation; the current menu and page layout stay unchanged. */
 (function () {
-    const startThreshold = 55;
-    const directionRatio = 1.25;
-    let touchStartX = 0;
-    let touchStartY = 0;
-    let touchStartTarget = null;
+    'use strict';
 
-    function getPageLinks() {
-        const links = Array.from(document.querySelectorAll('.nav-fan-btn[href]'));
-        const unique = [];
-        const seen = new Set();
-        links.forEach(function (link) {
-            const href = link.getAttribute('href');
-            if (!href || href === '/logout' || seen.has(href)) return;
-            seen.add(href);
-            unique.push(link);
+    const MIN_SWIPE = 65;
+    const MAX_VERTICAL_DRIFT = 75;
+    let startX = 0;
+    let startY = 0;
+    let tracking = false;
+
+    function pageLinks() {
+        return Array.from(document.querySelectorAll('#navFanWrap a.nav-fan-btn[href]'))
+            .filter(function (a) {
+                const href = a.getAttribute('href');
+                return href && href !== '/logout' && !a.classList.contains('logout');
+            });
+    }
+
+    function blocked(target) {
+        return !!(target && target.closest && target.closest(
+            'input, textarea, select, button, [contenteditable="true"], ' +
+            'a, .nav-fanwrap, .nav-fan-backdrop, .modal, .dialog'
+        ));
+    }
+
+    function currentIndex(links) {
+        let index = links.findIndex(function (a) {
+            return a.classList.contains('active');
         });
-        return unique;
+        if (index !== -1) return index;
+
+        const path = window.location.pathname.replace(/\/+$/, '') || '/';
+        return links.findIndex(function (a) {
+            const href = a.getAttribute('href');
+            try {
+                const linkPath = new URL(href, window.location.origin).pathname.replace(/\/+$/, '') || '/';
+                return linkPath === path;
+            } catch (_) {
+                return false;
+            }
+        });
     }
 
-    function isSwipeBlocked(target) {
-        if (!target || !target.closest) return false;
-        if (target.closest('input, textarea, select, button, [contenteditable="true"], .wp-overlay, .nav-fanwrap.nav-fan-open')) {
-            return true;
+    document.addEventListener('touchstart', function (e) {
+        if (e.touches.length !== 1 || blocked(e.target)) {
+            tracking = false;
+            return;
         }
-        const horizontalScroller = target.closest('[style*="overflow-x"], .overflow-x-auto, .overflow-x-scroll');
-        if (horizontalScroller && horizontalScroller.scrollWidth > horizontalScroller.clientWidth) {
-            return true;
-        }
-        return false;
-    }
-
-    document.addEventListener('touchstart', function (event) {
-        if (!event.touches || event.touches.length !== 1) return;
-        touchStartX = event.touches[0].clientX;
-        touchStartY = event.touches[0].clientY;
-        touchStartTarget = event.target;
+        startX = e.touches[0].clientX;
+        startY = e.touches[0].clientY;
+        tracking = true;
     }, { passive: true });
 
-    document.addEventListener('touchend', function (event) {
-        if (!event.changedTouches || event.changedTouches.length !== 1) return;
-        if (isSwipeBlocked(touchStartTarget)) return;
+    document.addEventListener('touchend', function (e) {
+        if (!tracking || !e.changedTouches || e.changedTouches.length !== 1) return;
+        tracking = false;
 
-        const dx = event.changedTouches[0].clientX - touchStartX;
-        const dy = event.changedTouches[0].clientY - touchStartY;
-        if (Math.abs(dx) < startThreshold || Math.abs(dx) < Math.abs(dy) * directionRatio) return;
+        const dx = e.changedTouches[0].clientX - startX;
+        const dy = e.changedTouches[0].clientY - startY;
 
-        const links = getPageLinks();
+        // Ignore taps and normal vertical scrolling.
+        if (Math.abs(dx) < MIN_SWIPE || Math.abs(dy) > MAX_VERTICAL_DRIFT ||
+            Math.abs(dx) < Math.abs(dy) * 1.25) return;
+
+        // Do not navigate while the floating menu is open.
+        const menu = document.getElementById('navFanWrap');
+        if (menu && menu.classList.contains('nav-fan-open')) return;
+
+        const links = pageLinks();
         if (links.length < 2) return;
-        let currentIndex = links.findIndex(function (link) {
-            return link.classList.contains('active');
-        });
-        if (currentIndex < 0) {
-            const currentPath = window.location.pathname.replace(/\/$/, '') || '/';
-            currentIndex = links.findIndex(function (link) {
-                const linkPath = link.getAttribute('href').replace(/\/$/, '') || '/';
-                return linkPath === currentPath;
-            });
-        }
-        if (currentIndex < 0) return;
 
-        const nextIndex = dx < 0 ? currentIndex + 1 : currentIndex - 1;
-        if (nextIndex >= 0 && nextIndex < links.length) {
-            window.location.href = links[nextIndex].getAttribute('href');
+        const current = currentIndex(links);
+        if (current < 0) return;
+
+        // Swipe left = next page; swipe right = previous page.
+        const next = current + (dx < 0 ? 1 : -1);
+        if (next >= 0 && next < links.length) {
+            window.location.assign(links[next].href);
         }
+    }, { passive: true });
+
+    document.addEventListener('touchcancel', function () {
+        tracking = false;
     }, { passive: true });
 })();
 </script>
