@@ -3558,60 +3558,70 @@ document.addEventListener('DOMContentLoaded', function () {
 
 
 <script>
-/* Horizontal page switching on touch screens; vertical scrolling remains native. */
+/* Swipe between the existing pages. Pointer Events cover touch screens and
+   mouse/trackpad drag in modern browsers; touch fallback supports older browsers. */
 (function () {
-    let startX = 0, startY = 0, startTime = 0, startTarget = null;
-    const MIN_SWIPE = 45;
-    const MAX_VERTICAL_RATIO = 0.75;
-    const MAX_DURATION = 900;
+    'use strict';
+    const MIN_SWIPE = 65;
+    const HORIZONTAL_RATIO = 1.25;
+    let startX = 0, startY = 0, startTarget = null, tracking = false;
 
     function pageLinks() {
         return Array.from(document.querySelectorAll('#navFanWrap a.nav-fan-btn[href]'))
-            .filter(a => !a.classList.contains('logout') &&
-                         a.getAttribute('href') !== '/logout' &&
-                         !a.getAttribute('href').startsWith('javascript:'));
+            .filter(a => !a.classList.contains('logout'))
+            .sort((a, b) => {
+                const pa = Number((a.className.match(/fan-pos-(\d+)/) || [0, 0])[1]);
+                const pb = Number((b.className.match(/fan-pos-(\d+)/) || [0, 0])[1]);
+                return pa - pb;
+            });
     }
 
     function blocked(target) {
-        if (!target || !target.closest) return false;
-        return !!target.closest(
-            'input, textarea, select, button, [contenteditable="true"], ' +
-            '.nav-fanwrap, #navFanBackdrop, .wp-overlay, ' +
-            '[data-no-swipe], .horizontal-scroll, .overflow-x-auto'
-        );
+        return !!(target && target.closest && target.closest(
+            'input, textarea, select, [contenteditable="true"], .nav-fanwrap.nav-fan-open, .nav-fan-backdrop.active'
+        ));
     }
 
-    document.addEventListener('touchstart', function (e) {
-        if (e.touches.length !== 1) { startX = startY = 0; return; }
-        startX = e.touches[0].clientX;
-        startY = e.touches[0].clientY;
-        startTime = Date.now();
-        startTarget = e.target;
-    }, { passive: true });
+    function begin(x, y, target) {
+        if (blocked(target)) { tracking = false; return; }
+        startX = x; startY = y; startTarget = target; tracking = true;
+    }
 
-    document.addEventListener('touchend', function (e) {
-        if (!startX || !e.changedTouches || e.changedTouches.length !== 1) return;
-        const dx = e.changedTouches[0].clientX - startX;
-        const dy = e.changedTouches[0].clientY - startY;
-        const elapsed = Date.now() - startTime;
-        startX = startY = 0;
-
-        if (blocked(startTarget) || elapsed > MAX_DURATION) return;
-        if (Math.abs(dx) < MIN_SWIPE || Math.abs(dy) > Math.abs(dx) * MAX_VERTICAL_RATIO) return;
+    function finish(x, y) {
+        if (!tracking) return;
+        tracking = false;
+        if (blocked(startTarget)) return;
+        const dx = x - startX, dy = y - startY;
+        if (Math.abs(dx) < MIN_SWIPE || Math.abs(dx) < Math.abs(dy) * HORIZONTAL_RATIO) return;
 
         const links = pageLinks();
         if (links.length < 2) return;
-
         let current = links.findIndex(a => a.classList.contains('active'));
         if (current < 0) {
-            const path = location.pathname.replace(/\\/$/, '') || '/';
-            current = links.findIndex(a => (a.pathname.replace(/\\/$/, '') || '/') === path);
+            const path = location.pathname.replace(/\/$/, '') || '/';
+            current = links.findIndex(a => (a.pathname.replace(/\/$/, '') || '/') === path);
         }
         if (current < 0) return;
+        const destination = links[current + (dx < 0 ? 1 : -1)];
+        if (destination) location.assign(destination.href);
+    }
 
-        const next = current + (dx < 0 ? 1 : -1);
-        if (next >= 0 && next < links.length) location.href = links[next].href;
-    }, { passive: true });
+    if ('PointerEvent' in window) {
+        document.addEventListener('pointerdown', e => {
+            if (e.pointerType === 'mouse' && e.button !== 0) return;
+            begin(e.clientX, e.clientY, e.target);
+        }, { passive: true });
+        document.addEventListener('pointerup', e => finish(e.clientX, e.clientY), { passive: true });
+        document.addEventListener('pointercancel', () => { tracking = false; }, { passive: true });
+    } else {
+        document.addEventListener('touchstart', e => {
+            if (e.touches.length === 1) begin(e.touches[0].clientX, e.touches[0].clientY, e.target);
+        }, { passive: true });
+        document.addEventListener('touchend', e => {
+            if (e.changedTouches.length === 1) finish(e.changedTouches[0].clientX, e.changedTouches[0].clientY);
+        }, { passive: true });
+        document.addEventListener('touchcancel', () => { tracking = false; }, { passive: true });
+    }
 })();
 </script>
 
