@@ -3558,13 +3558,17 @@ document.addEventListener('DOMContentLoaded', function () {
 
 
 <script>
-/* Swipe between the existing pages. Pointer Events cover touch screens and
-   mouse/trackpad drag in modern browsers; touch fallback supports older browsers. */
+/* Swipe left/right to move between pages (Android + iOS + mouse drag).
+   Swipe left  -> next page in the menu order
+   Swipe right -> previous page */
 (function () {
     'use strict';
-    const MIN_SWIPE = 65;
-    const HORIZONTAL_RATIO = 1.25;
-    let startX = 0, startY = 0, startTarget = null, tracking = false;
+    const MIN_DIST = 70;        // px of horizontal travel
+    const MAX_TIME = 700;       // ms
+    const RATIO = 1.5;          // horizontal must beat vertical by this factor
+    const EDGE = 24;            // ignore starts near screen edges (OS back gestures)
+
+    let sx = 0, sy = 0, st = 0, target = null, tracking = false;
 
     function pageLinks() {
         return Array.from(document.querySelectorAll('#navFanWrap a.nav-fan-btn[href]'))
@@ -3576,52 +3580,85 @@ document.addEventListener('DOMContentLoaded', function () {
             });
     }
 
-    function blocked(target) {
-        return !!(target && target.closest && target.closest(
-            'input, textarea, select, [contenteditable="true"], .nav-fanwrap.nav-fan-open, .nav-fan-backdrop.active'
-        ));
+    function inHorizontalScroller(el) {
+        while (el && el !== document.body && el.nodeType === 1) {
+            const cs = getComputedStyle(el);
+            if ((cs.overflowX === 'auto' || cs.overflowX === 'scroll') && el.scrollWidth > el.clientWidth + 2) return true;
+            el = el.parentElement;
+        }
+        return false;
     }
 
-    function begin(x, y, target) {
-        if (blocked(target)) { tracking = false; return; }
-        startX = x; startY = y; startTarget = target; tracking = true;
+    function overlayOpen() {
+        return !!(
+            document.body.classList.contains('nav-menu-open') ||
+            document.body.classList.contains('wp-locked') ||
+            document.body.classList.contains('of-order-open') ||
+            document.body.classList.contains('qe-open') ||
+            document.body.classList.contains('kp-open') ||
+            document.querySelector('.wp-overlay.active, .vc-overlay.active') ||
+            document.querySelector('#dailyFilterModal.flex, #editOrderModal.flex, #deleteConfirmationModal.flex, #expDeleteModal.flex, #addExpenseModal.flex, #addCategoryModal.flex, #addSubcategoryModal.flex, #addFundingModal.flex, #kpModal.flex') ||
+            document.querySelector('.daily-filter-fanwrap.df-fan-open')
+        );
+    }
+
+    function blocked(el) {
+        if (!el || !el.closest) return true;
+        if (overlayOpen()) return true;
+        if (el.closest('input, textarea, select, [contenteditable="true"], .sheet-container, .wp-scroll, canvas')) return true;
+        if (inHorizontalScroller(el)) return true;
+        return false;
+    }
+
+    function begin(x, y, el) {
+        tracking = false;
+        if (x < EDGE || x > window.innerWidth - EDGE) return;
+        if (blocked(el)) return;
+        sx = x; sy = y; st = Date.now(); target = el; tracking = true;
     }
 
     function finish(x, y) {
         if (!tracking) return;
         tracking = false;
-        if (blocked(startTarget)) return;
-        const dx = x - startX, dy = y - startY;
-        if (Math.abs(dx) < MIN_SWIPE || Math.abs(dx) < Math.abs(dy) * HORIZONTAL_RATIO) return;
+        const dx = x - sx, dy = y - sy;
+        if (Date.now() - st > MAX_TIME) return;
+        if (Math.abs(dx) < MIN_DIST || Math.abs(dx) < Math.abs(dy) * RATIO) return;
+        if (String(window.getSelection && window.getSelection()) !== '') return;
 
         const links = pageLinks();
         if (links.length < 2) return;
-        let current = links.findIndex(a => a.classList.contains('active'));
-        if (current < 0) {
+
+        let cur = links.findIndex(a => a.classList.contains('active'));
+        if (cur < 0) {
             const path = location.pathname.replace(/\/$/, '') || '/';
-            current = links.findIndex(a => (a.pathname.replace(/\/$/, '') || '/') === path);
+            cur = links.findIndex(a => (a.pathname.replace(/\/$/, '') || '/') === path);
         }
-        if (current < 0) return;
-        const destination = links[current + (dx < 0 ? 1 : -1)];
-        if (destination) location.assign(destination.href);
+        if (cur < 0) return;
+
+        const dest = links[cur + (dx < 0 ? 1 : -1)];
+        if (dest) location.assign(dest.href);
     }
 
-    if ('PointerEvent' in window) {
-        document.addEventListener('pointerdown', e => {
-            if (e.pointerType === 'mouse' && e.button !== 0) return;
-            begin(e.clientX, e.clientY, e.target);
-        }, { passive: true });
-        document.addEventListener('pointerup', e => finish(e.clientX, e.clientY), { passive: true });
-        document.addEventListener('pointercancel', () => { tracking = false; }, { passive: true });
-    } else {
-        document.addEventListener('touchstart', e => {
-            if (e.touches.length === 1) begin(e.touches[0].clientX, e.touches[0].clientY, e.target);
-        }, { passive: true });
-        document.addEventListener('touchend', e => {
-            if (e.changedTouches.length === 1) finish(e.changedTouches[0].clientX, e.changedTouches[0].clientY);
-        }, { passive: true });
-        document.addEventListener('touchcancel', () => { tracking = false; }, { passive: true });
-    }
+    /* Touch devices (Android + iOS): touch events always deliver touchend */
+    document.addEventListener('touchstart', e => {
+        if (e.touches.length !== 1) { tracking = false; return; }
+        begin(e.touches[0].clientX, e.touches[0].clientY, e.target);
+    }, { passive: true });
+
+    document.addEventListener('touchend', e => {
+        if (e.changedTouches.length === 1) finish(e.changedTouches[0].clientX, e.changedTouches[0].clientY);
+    }, { passive: true });
+
+    document.addEventListener('touchcancel', () => { tracking = false; }, { passive: true });
+
+    /* Mouse drag (desktop/testing) */
+    document.addEventListener('pointerdown', e => {
+        if (e.pointerType !== 'mouse' || e.button !== 0) return;
+        begin(e.clientX, e.clientY, e.target);
+    }, { passive: true });
+    document.addEventListener('pointerup', e => {
+        if (e.pointerType === 'mouse') finish(e.clientX, e.clientY);
+    }, { passive: true });
 })();
 </script>
 
