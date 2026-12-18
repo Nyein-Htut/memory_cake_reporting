@@ -3586,12 +3586,64 @@ html, body { overscroll-behavior-x: none; }
 @media print { .mc-swipe-pill { display: none !important; } }
 </style>
 
+<style>
+/* Tell the browser it only handles VERTICAL panning inside <main>; sideways swipes are left to our script
+   (this also stops the browser's own swipe-to-go-back taking over). Pinch-zoom still works. */
+main { touch-action: pan-y pinch-zoom; }
+html, body { overscroll-behavior-x: none; }
+
+/* Small hint that appears at the screen edge while swiping: shows where you're going */
+.mc-swipe-pill {
+    position: fixed;
+    top: 50%;
+    z-index: 9400;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 14px;
+    border-radius: 9999px;
+    background: rgba(28, 25, 23, .88);
+    color: #fff;
+    font: 700 12px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    letter-spacing: .02em;
+    box-shadow: 0 8px 22px rgba(28, 25, 23, .28);
+    opacity: 0;
+    pointer-events: none;
+    transform: translateY(-50%);
+    transition: opacity .12s ease;
+}
+.mc-swipe-pill.left  { left:  calc(10px + env(safe-area-inset-left)); }
+.mc-swipe-pill.right { right: calc(10px + env(safe-area-inset-right)); }
+.mc-swipe-pill svg { width: 16px; height: 16px; flex-shrink: 0; }
+
+/* Debug readout (only shown after opening any page with ?swipedebug=1) */
+.mc-swipe-debug {
+    position: fixed;
+    left: 8px;
+    top: 104px;
+    z-index: 99999;
+    max-width: calc(100vw - 16px);
+    padding: 8px 10px;
+    border-radius: 10px;
+    background: rgba(0, 0, 0, .82);
+    color: #9ff0c8;
+    font: 11px/1.45 ui-monospace, Menlo, Consolas, monospace;
+    white-space: pre-wrap;
+    pointer-events: none;
+}
+@media print { .mc-swipe-pill, .mc-swipe-debug { display: none !important; } }
+</style>
+
 <script>
 /* Swipe left / right under the nav bar to move between pages (iOS + Android).
    Only <main> slides; the sticky header (logo + menu button) stays where it is.
-   Replaces BOTH the old "Horizontal swipe navigation" script and swipe_nav_block.html v1.
+   Replaces the old "Horizontal swipe navigation" script AND v1 / v2 of this block — keep only one.
    Page order = order of the buttons in the floating menu (fan-pos-N).
-   Swipe left -> next page.   Swipe right -> previous page. */
+   Swipe left -> next page.   Swipe right -> previous page.
+
+   Troubleshooting: open any page with ?swipedebug=1 on the end of the address
+   (e.g. https://cake-reporting.vercel.app/?swipedebug=1). A small black box shows what the script sees.
+   Use ?swipedebug=0 to turn it off again. */
 (function () {
     'use strict';
 
@@ -3608,16 +3660,39 @@ html, body { overscroll-behavior-x: none; }
     var root = document.documentElement;
     var pill = null;
     var st = null;               // state of the swipe currently in progress
+    var pointers = 0;            // fingers currently down
     var resetTimer = null;
+
+    /* ---------- debug readout ---------- */
+    var DEBUG = false;
+    try {
+        if (/[?&]swipedebug=1/.test(location.search)) sessionStorage.setItem('mc_swipe_debug', '1');
+        if (/[?&]swipedebug=0/.test(location.search)) sessionStorage.removeItem('mc_swipe_debug');
+        DEBUG = sessionStorage.getItem('mc_swipe_debug') === '1';
+    } catch (e) {}
+    var dbgBox = null, dbgLines = [];
+    function log(msg) {
+        if (!DEBUG) return;
+        if (!dbgBox) {
+            dbgBox = document.createElement('div');
+            dbgBox.className = 'mc-swipe-debug';
+            document.body.appendChild(dbgBox);
+        }
+        dbgLines.push(msg);
+        if (dbgLines.length > 7) dbgLines.shift();
+        dbgBox.textContent = dbgLines.join('\n');
+    }
 
     /* Fixed buttons that live INSIDE <main> would jump while <main> is moved
        (a transformed parent becomes their positioning box). Move them to <body>,
        the same way your other floating buttons are already handled. */
-    ['.add-order-fab', '.exp-fab', '#fabAddFundingBtn', '#flashBanner'].forEach(function (sel) {
-        document.querySelectorAll(sel).forEach(function (el) {
-            if (el.parentNode !== document.body) document.body.appendChild(el);
+    try {
+        ['.add-order-fab', '.exp-fab', '#fabAddFundingBtn', '#flashBanner'].forEach(function (sel) {
+            document.querySelectorAll(sel).forEach(function (el) {
+                if (el.parentNode !== document.body) document.body.appendChild(el);
+            });
         });
-    });
+    } catch (e) { log('move-fixed error: ' + e.message); }
 
     /* ---------- menu links, in menu order ---------- */
     function fanPos(el) {
@@ -3646,29 +3721,33 @@ html, body { overscroll-behavior-x: none; }
         return -1;
     }
 
-    /* ---------- when NOT to swipe ---------- */
-    function overlayOpen() {
-        var c = document.body.classList;
-        if (c.contains('wp-locked') || c.contains('nav-menu-open') || c.contains('of-order-open') ||
-            c.contains('qe-open') || c.contains('kp-open')) return true;
-        return !!document.querySelector(
+    /* ---------- when NOT to swipe (each returns the reason, or '' if fine) ---------- */
+    function overlayReason() {
+        var cls = ['wp-locked', 'nav-menu-open', 'of-order-open', 'qe-open', 'kp-open'];
+        for (var i = 0; i < cls.length; i++) {
+            if (document.body.classList.contains(cls[i])) return 'body.' + cls[i];
+        }
+        var el = document.querySelector(
             '.wp-overlay.active, .vc-overlay.active, .nav-fan-backdrop.active, .daily-fan-backdrop.active, ' +
             '[id$="Modal"]:not(.hidden):not(.qe-hidden):not(.kp-hidden)'
         );
+        return el ? ('open: ' + (el.id || el.className)) : '';
     }
     function inHorizontalScroller(el) {
         for (var n = el; n && n !== document.body; n = n.parentElement) {
             if (n.scrollWidth > n.clientWidth + 2) {
                 var ox = getComputedStyle(n).overflowX;
-                if (ox === 'auto' || ox === 'scroll') return true;
+                if (ox === 'auto' || ox === 'scroll') return n;
             }
         }
-        return false;
+        return null;
     }
-    function ignoreTarget(el) {
-        if (!el || !el.closest) return true;
-        if (el.closest('input, textarea, select, [contenteditable="true"], .wp-scroll')) return true;
-        return inHorizontalScroller(el);
+    function targetReason(el) {
+        if (!el || !el.closest) return 'no target';
+        if (el.closest('input, textarea, select, [contenteditable="true"], .wp-scroll')) return 'form control';
+        var sc = inHorizontalScroller(el);
+        if (sc) return 'sideways scroller: ' + (sc.id || sc.className || sc.tagName);
+        return '';
     }
 
     /* ---------- destination hint ---------- */
@@ -3763,35 +3842,42 @@ html, body { overscroll-behavior-x: none; }
         anim.onfinish = anim.oncancel = function () { root.style.overflowX = ''; };
     })();
 
-    /* ---------- touch handling ---------- */
-    function onStart(e) {
-        if (e.touches.length !== 1) {                  // second finger = pinch, bail out
+    /* ---------- finger handling (pointer events: one code path for iOS and Android) ---------- */
+    function onDown(e) {
+        if (e.pointerType === 'mouse') return;
+        pointers++;
+        if (pointers > 1) {                              // second finger = pinch, bail out
             if (st && st.lock === 'h') snapBack();
             st = null;
+            log('2nd finger: ignored');
             return;
         }
-        var t = e.touches[0];
-        if (t.clientX < EDGE_DEAD_ZONE || t.clientX > window.innerWidth - EDGE_DEAD_ZONE) { st = null; return; }
-        if (window.visualViewport && window.visualViewport.scale > 1.02) { st = null; return; }
-        if (!main || ignoreTarget(e.target) || overlayOpen()) { st = null; return; }
+        st = null;
+        var x = e.clientX;
+        if (x < EDGE_DEAD_ZONE || x > window.innerWidth - EDGE_DEAD_ZONE) { log('ignored: screen edge (x=' + Math.round(x) + ')'); return; }
+        if (window.visualViewport && window.visualViewport.scale > 1.02) { log('ignored: zoomed in'); return; }
+        if (!main || !main.contains(e.target)) { log('ignored: touch outside content'); return; }
+        var why = targetReason(e.target) || overlayReason();
+        if (why) { log('ignored: ' + why); return; }
 
         var links = pageLinks();
-        if (links.length < 2) { st = null; return; }
+        if (links.length < 2) { log('ignored: no menu pages found'); return; }
         var idx = currentIndex(links);
-        if (idx < 0) { st = null; return; }
+        if (idx < 0) { log('ignored: current page not in menu'); return; }
 
-        st = { x: t.clientX, y: t.clientY, t: Date.now(), lock: null, links: links, idx: idx };
+        st = { id: e.pointerId, x: x, y: e.clientY, t: Date.now(), lock: null, links: links, idx: idx };
+        log('down: page ' + (idx + 1) + '/' + links.length);
     }
 
     function onMove(e) {
-        if (!st || e.touches.length !== 1) return;
-        var t = e.touches[0];
-        var dx = t.clientX - st.x;
-        var dy = t.clientY - st.y;
+        if (!st || e.pointerId !== st.id) return;
+        var dx = e.clientX - st.x;
+        var dy = e.clientY - st.y;
 
         if (!st.lock) {
             if (Math.abs(dx) < LOCK_DISTANCE && Math.abs(dy) < LOCK_DISTANCE) return;
             st.lock = Math.abs(dx) > Math.abs(dy) * 1.3 ? 'h' : 'v';   // decided once per gesture
+            log('direction: ' + (st.lock === 'h' ? 'sideways (swipe)' : 'vertical (scroll)'));
             if (st.lock === 'h' && !reduceMotion) beginDrag();
         }
         if (st.lock !== 'h') return;
@@ -3810,41 +3896,52 @@ html, body { overscroll-behavior-x: none; }
         }
     }
 
-    function onEnd(e) {
-        if (!st) return;
+    function onUp(e) {
+        if (e.pointerType === 'mouse') return;
+        pointers = Math.max(0, pointers - 1);
+        if (!st || e.pointerId !== st.id) return;
         var s = st;
         st = null;
-        if (s.lock !== 'h') return;                         // it was a normal scroll: nothing to undo
-        if (!e.changedTouches.length) { snapBack(); return; }
+        if (s.lock !== 'h') { log('up: no swipe'); return; }   // normal scroll or tap: nothing to undo
 
-        var dx = e.changedTouches[0].clientX - s.x;
+        var dx = e.clientX - s.x;
         var speed = Math.abs(dx) / Math.max(1, Date.now() - s.t);
         var commit = Math.abs(dx) >= COMMIT_DISTANCE ||
                      (Math.abs(dx) >= FLICK_DISTANCE && speed >= FLICK_SPEED);
         var target = dx < 0 ? s.idx + 1 : s.idx - 1;
+        log('up: dx=' + Math.round(dx) + ' speed=' + speed.toFixed(2) + ' go=' + (commit && target >= 0 && target < s.links.length));
 
         if (!commit || target < 0 || target >= s.links.length) { snapBack(); return; }
         goTo(s.links[target], dx < 0 ? 1 : -1);
     }
 
-    function onCancel() {
-        var wasDragging = st && st.lock === 'h';
+    function onCancel(e) {
+        if (e.pointerType === 'mouse') return;
+        pointers = Math.max(0, pointers - 1);
+        if (!st || e.pointerId !== st.id) return;
+        var wasDragging = st.lock === 'h';
+        log('CANCELLED by browser (lock=' + (st.lock || 'none') + ')');
         st = null;
         if (wasDragging) snapBack();
     }
 
-    document.addEventListener('touchstart', onStart, { passive: true });
-    document.addEventListener('touchmove', onMove, { passive: true });
-    document.addEventListener('touchend', onEnd, { passive: true });
-    document.addEventListener('touchcancel', onCancel, { passive: true });
+    document.addEventListener('pointerdown', onDown, { passive: true });
+    document.addEventListener('pointermove', onMove, { passive: true });
+    document.addEventListener('pointerup', onUp, { passive: true });
+    document.addEventListener('pointercancel', onCancel, { passive: true });
 
     // Returning with the browser Back button (bfcache) must not show a half-slid page.
     window.addEventListener('pageshow', function () {
         st = null;
+        pointers = 0;
         clearTimeout(resetTimer);
         if (main) endMotion();
         hidePill();
     });
+
+    var _links = pageLinks();
+    log('swipe script running. pages: ' + _links.length + ', this page: ' + (_links.length ? currentIndex(_links) + 1 : '-') +
+        ', pointer events: ' + (window.PointerEvent ? 'yes' : 'NO'));
 })();
 </script>
 
