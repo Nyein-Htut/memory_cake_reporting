@@ -3555,85 +3555,85 @@ document.addEventListener('DOMContentLoaded', function () {
         {% block content %}
         {% endblock %}
     </main>
-    
+
 <style>
-/* Tell the browser it only handles VERTICAL panning inside <main>; sideways swipes are left to our script
-   (this also stops the browser's own swipe-to-go-back taking over). Pinch-zoom still works. */
+/* ===== Swipe navigation ===== */
 main { touch-action: pan-y pinch-zoom; }
 html, body { overscroll-behavior-x: none; }
 
-/* Small hint that appears at the screen edge while swiping: shows where you're going */
+/* Cross-document view transition (smooth page-to-page slide) */
+@view-transition { navigation: auto; }
+
+/* Header never moves or fades between pages */
+#mcTopNav { view-transition-name: mc-nav; }
+::view-transition-group(mc-nav) { animation: none; }
+::view-transition-old(mc-nav)   { display: none; }
+::view-transition-new(mc-nav)   { animation: none; }
+
+/* <main> only gets view-transition-name during a swipe (set from JS),
+   so it never becomes a containing block for your fixed modals. */
+@keyframes mc-vt-out-next { to   { transform: translate3d(-14%,0,0); opacity: 0; } }
+@keyframes mc-vt-in-next  { from { transform: translate3d(14%,0,0);  opacity: 0; } }
+@keyframes mc-vt-out-prev { to   { transform: translate3d(14%,0,0);  opacity: 0; } }
+@keyframes mc-vt-in-prev  { from { transform: translate3d(-14%,0,0); opacity: 0; } }
+
+html:active-view-transition-type(swipe-next)::view-transition-old(mc-main) { animation: mc-vt-out-next .2s cubic-bezier(.4,0,1,1) both; }
+html:active-view-transition-type(swipe-next)::view-transition-new(mc-main) { animation: mc-vt-in-next .34s cubic-bezier(.22,1,.36,1) both; }
+html:active-view-transition-type(swipe-prev)::view-transition-old(mc-main) { animation: mc-vt-out-prev .2s cubic-bezier(.4,0,1,1) both; }
+html:active-view-transition-type(swipe-prev)::view-transition-new(mc-main) { animation: mc-vt-in-prev .34s cubic-bezier(.22,1,.36,1) both; }
+
+@media (prefers-reduced-motion: reduce) {
+    ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
+}
+
 .mc-swipe-pill {
-    position: fixed;
-    top: 50%;
-    z-index: 9400;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 10px 14px;
-    border-radius: 9999px;
-    background: rgba(28, 25, 23, .88);
-    color: #fff;
+    position: fixed; top: 50%; z-index: 9400;
+    display: flex; align-items: center; gap: 8px;
+    padding: 10px 14px; border-radius: 9999px;
+    background: rgba(28, 25, 23, .88); color: #fff;
     font: 700 12px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-    letter-spacing: .02em;
-    box-shadow: 0 8px 22px rgba(28, 25, 23, .28);
-    opacity: 0;
-    pointer-events: none;
-    transform: translateY(-50%);
+    letter-spacing: .02em; box-shadow: 0 8px 22px rgba(28, 25, 23, .28);
+    opacity: 0; pointer-events: none; transform: translateY(-50%);
     transition: opacity .12s ease;
 }
 .mc-swipe-pill.left  { left:  calc(10px + env(safe-area-inset-left)); }
 .mc-swipe-pill.right { right: calc(10px + env(safe-area-inset-right)); }
 .mc-swipe-pill svg { width: 16px; height: 16px; flex-shrink: 0; }
 
-/* Debug readout (only shown after opening any page with ?swipedebug=1) */
 .mc-swipe-debug {
-    position: fixed;
-    left: 8px;
-    top: 104px;
-    z-index: 99999;
-    max-width: calc(100vw - 16px);
-    padding: 8px 10px;
-    border-radius: 10px;
-    background: rgba(0, 0, 0, .82);
-    color: #9ff0c8;
+    position: fixed; left: 8px; top: 104px; z-index: 99999;
+    max-width: calc(100vw - 16px); padding: 8px 10px; border-radius: 10px;
+    background: rgba(0, 0, 0, .82); color: #9ff0c8;
     font: 11px/1.45 ui-monospace, Menlo, Consolas, monospace;
-    white-space: pre-wrap;
-    pointer-events: none;
+    white-space: pre-wrap; pointer-events: none;
 }
 @media print { .mc-swipe-pill, .mc-swipe-debug { display: none !important; } }
 </style>
 
 <script>
-/* Swipe left / right under the nav bar to move between pages (iOS + Android).
-   Only <main> slides; the sticky header (logo + menu button) stays where it is.
-   Replaces the old "Horizontal swipe navigation" script AND v1 / v2 of this block — keep only one.
+/* Swipe left / right under the nav bar to move between pages.
    Page order = order of the buttons in the floating menu (fan-pos-N).
-   Swipe left -> next page.   Swipe right -> previous page.
-
-   Troubleshooting: open any page with ?swipedebug=1 on the end of the address
-   (e.g. https://cake-reporting.vercel.app/?swipedebug=1). A small black box shows what the script sees.
-   Use ?swipedebug=0 to turn it off again. */
+   Debug: add ?swipedebug=1 to any URL (?swipedebug=0 to turn off). */
 (function () {
     'use strict';
 
-    var EDGE_DEAD_ZONE  = 32;    // px: screen edges belong to the browser's own back/forward gesture
-    var LOCK_DISTANCE   = 12;    // px moved before we decide "horizontal swipe" vs "vertical scroll"
-    var COMMIT_DISTANCE = 80;    // px: a normal swipe must travel at least this far
-    var FLICK_DISTANCE  = 35;    // px: a quick flick only needs this far...
-    var FLICK_SPEED     = 0.45;  // ...at this speed (px per ms)
-    var FOLLOW          = 0.8;   // how closely the content follows your finger
-    var SLIDE           = 0.5;   // fraction of screen width the content slides when leaving / arriving
+    var EDGE_DEAD_ZONE  = 32;
+    var LOCK_DISTANCE   = 12;
+    var COMMIT_DISTANCE = 80;
+    var FLICK_DISTANCE  = 35;
+    var FLICK_SPEED     = 0.45;
+    var FOLLOW          = 0.8;
+    var SLIDE           = 0.5;
 
     var reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    // True when the browser can do cross-page view transitions (Safari 18.2+, Chrome 126+)
+    var VT = typeof PageRevealEvent !== 'undefined' && typeof PageSwapEvent !== 'undefined';
+
     var main = document.querySelector('main');
     var root = document.documentElement;
-    var pill = null;
-    var st = null;               // state of the swipe currently in progress
-    var pointers = 0;            // fingers currently down
-    var resetTimer = null;
+    var pill = null, st = null, pointers = 0, resetTimer = null;
 
-    /* ---------- debug readout ---------- */
+    /* ---------- debug ---------- */
     var DEBUG = false;
     try {
         if (/[?&]swipedebug=1/.test(location.search)) sessionStorage.setItem('mc_swipe_debug', '1');
@@ -3653,9 +3653,6 @@ html, body { overscroll-behavior-x: none; }
         dbgBox.textContent = dbgLines.join('\n');
     }
 
-    /* Fixed buttons that live INSIDE <main> would jump while <main> is moved
-       (a transformed parent becomes their positioning box). Move them to <body>,
-       the same way your other floating buttons are already handled. */
     try {
         ['.add-order-fab', '.exp-fab', '#fabAddFundingBtn', '#flashBanner'].forEach(function (sel) {
             document.querySelectorAll(sel).forEach(function (el) {
@@ -3663,6 +3660,29 @@ html, body { overscroll-behavior-x: none; }
             });
         });
     } catch (e) { log('move-fixed error: ' + e.message); }
+
+    /* ---------- smooth page-to-page transition (View Transitions) ---------- */
+    function readDir() {
+        try { return Number(sessionStorage.getItem('mc_swipe_dir')) || 0; } catch (e) { return 0; }
+    }
+    if (VT) {
+        // OLD page, just before it is replaced
+        window.addEventListener('pageswap', function (e) {
+            var dir = readDir();
+            if (!e.viewTransition || !dir || !main) return;
+            main.style.viewTransitionName = 'mc-main';
+            e.viewTransition.types.add(dir > 0 ? 'swipe-next' : 'swipe-prev');
+        });
+        // NEW page, just before it first paints
+        window.addEventListener('pagereveal', function (e) {
+            var dir = readDir();
+            try { sessionStorage.removeItem('mc_swipe_dir'); } catch (err) {}
+            if (!e.viewTransition || !dir || !main) return;
+            main.style.viewTransitionName = 'mc-main';
+            e.viewTransition.types.add(dir > 0 ? 'swipe-next' : 'swipe-prev');
+            e.viewTransition.finished.finally(function () { main.style.viewTransitionName = ''; });
+        });
+    }
 
     /* ---------- menu links, in menu order ---------- */
     function fanPos(el) {
@@ -3691,7 +3711,7 @@ html, body { overscroll-behavior-x: none; }
         return -1;
     }
 
-    /* ---------- when NOT to swipe (each returns the reason, or '' if fine) ---------- */
+    /* ---------- when NOT to swipe ---------- */
     function overlayReason() {
         var cls = ['wp-locked', 'nav-menu-open', 'of-order-open', 'qe-open', 'kp-open'];
         for (var i = 0; i < cls.length; i++) {
@@ -3752,19 +3772,16 @@ html, body { overscroll-behavior-x: none; }
         p.style.transform = 'translate(' + slide + 'px, -50%)';
         p.style.opacity = String(Math.min(1, progress * 1.4));
     }
-    function hidePill() {
-        if (pill) pill.style.opacity = '0';
-    }
+    function hidePill() { if (pill) pill.style.opacity = '0'; }
 
-    /* ---------- moving the content ---------- */
+    /* ---------- moving the content while dragging ---------- */
     function beginDrag() {
         clearTimeout(resetTimer);
         main.style.transition = 'none';
         main.style.willChange = 'transform, opacity';
-        root.style.overflowX = 'hidden';          // no sideways scrollbar while content is shifted
+        root.style.overflowX = 'hidden';
     }
     function setX(x) { main.style.transform = 'translate3d(' + x + 'px,0,0)'; }
-    // Always fully clear the transform afterwards, so fixed children are never left "trapped".
     function endMotion() {
         main.style.transition = '';
         main.style.transform = '';
@@ -3781,9 +3798,17 @@ html, body { overscroll-behavior-x: none; }
         clearTimeout(resetTimer);
         resetTimer = setTimeout(endMotion, 230);
     }
+
     function goTo(link, dir) {             // dir: 1 = next page, -1 = previous page
         try { sessionStorage.setItem('mc_swipe_dir', String(dir)); } catch (e) {}
         hidePill();
+        if (VT) {
+            // The old page stays visible until the new one is ready, then the
+            // browser slides one into the other. Navigate immediately.
+            window.location.assign(link.href);
+            return;
+        }
+        // Fallback for browsers without view transitions: old behaviour
         if (main && !reduceMotion) {
             main.style.transition = 'transform .15s ease-in, opacity .15s ease-in';
             setX(-dir * window.innerWidth * SLIDE);
@@ -3792,8 +3817,9 @@ html, body { overscroll-behavior-x: none; }
         setTimeout(function () { window.location.assign(link.href); }, reduceMotion ? 0 : 150);
     }
 
-    /* ---------- the new page slides in from the side you swiped toward ---------- */
+    /* Fallback only: slide the new page in */
     (function arrive() {
+        if (VT) return;
         var dir = 0;
         try {
             dir = Number(sessionStorage.getItem('mc_swipe_dir')) || 0;
@@ -3812,31 +3838,29 @@ html, body { overscroll-behavior-x: none; }
         anim.onfinish = anim.oncancel = function () { root.style.overflowX = ''; };
     })();
 
-    /* ---------- finger handling (pointer events: one code path for iOS and Android) ---------- */
+    /* ---------- finger handling ---------- */
     function onDown(e) {
         if (e.pointerType === 'mouse') return;
         pointers++;
-        if (pointers > 1) {                              // second finger = pinch, bail out
+        if (pointers > 1) {
             if (st && st.lock === 'h') snapBack();
             st = null;
-            log('2nd finger: ignored');
             return;
         }
         st = null;
         var x = e.clientX;
-        if (x < EDGE_DEAD_ZONE || x > window.innerWidth - EDGE_DEAD_ZONE) { log('ignored: screen edge (x=' + Math.round(x) + ')'); return; }
+        if (x < EDGE_DEAD_ZONE || x > window.innerWidth - EDGE_DEAD_ZONE) { log('ignored: screen edge'); return; }
         if (window.visualViewport && window.visualViewport.scale > 1.02) { log('ignored: zoomed in'); return; }
-        if (!main || !main.contains(e.target)) { log('ignored: touch outside content'); return; }
+        if (!main || !main.contains(e.target)) { log('ignored: outside content'); return; }
         var why = targetReason(e.target) || overlayReason();
         if (why) { log('ignored: ' + why); return; }
 
         var links = pageLinks();
-        if (links.length < 2) { log('ignored: no menu pages found'); return; }
+        if (links.length < 2) return;
         var idx = currentIndex(links);
-        if (idx < 0) { log('ignored: current page not in menu'); return; }
+        if (idx < 0) return;
 
         st = { id: e.pointerId, x: x, y: e.clientY, t: Date.now(), lock: null, links: links, idx: idx };
-        log('down: page ' + (idx + 1) + '/' + links.length);
     }
 
     function onMove(e) {
@@ -3846,14 +3870,13 @@ html, body { overscroll-behavior-x: none; }
 
         if (!st.lock) {
             if (Math.abs(dx) < LOCK_DISTANCE && Math.abs(dy) < LOCK_DISTANCE) return;
-            st.lock = Math.abs(dx) > Math.abs(dy) * 1.3 ? 'h' : 'v';   // decided once per gesture
-            log('direction: ' + (st.lock === 'h' ? 'sideways (swipe)' : 'vertical (scroll)'));
+            st.lock = Math.abs(dx) > Math.abs(dy) * 1.3 ? 'h' : 'v';
             if (st.lock === 'h' && !reduceMotion) beginDrag();
         }
         if (st.lock !== 'h') return;
 
         var target = dx < 0 ? st.idx + 1 : st.idx - 1;
-        if (target < 0 || target >= st.links.length) {      // first / last page: gentle resistance
+        if (target < 0 || target >= st.links.length) {
             hidePill();
             if (!reduceMotion) setX(dx * 0.25);
             return;
@@ -3872,14 +3895,14 @@ html, body { overscroll-behavior-x: none; }
         if (!st || e.pointerId !== st.id) return;
         var s = st;
         st = null;
-        if (s.lock !== 'h') { log('up: no swipe'); return; }   // normal scroll or tap: nothing to undo
+        if (s.lock !== 'h') return;
 
         var dx = e.clientX - s.x;
         var speed = Math.abs(dx) / Math.max(1, Date.now() - s.t);
         var commit = Math.abs(dx) >= COMMIT_DISTANCE ||
                      (Math.abs(dx) >= FLICK_DISTANCE && speed >= FLICK_SPEED);
         var target = dx < 0 ? s.idx + 1 : s.idx - 1;
-        log('up: dx=' + Math.round(dx) + ' speed=' + speed.toFixed(2) + ' go=' + (commit && target >= 0 && target < s.links.length));
+        log('up: dx=' + Math.round(dx) + ' go=' + (commit && target >= 0 && target < s.links.length));
 
         if (!commit || target < 0 || target >= s.links.length) { snapBack(); return; }
         goTo(s.links[target], dx < 0 ? 1 : -1);
@@ -3890,7 +3913,6 @@ html, body { overscroll-behavior-x: none; }
         pointers = Math.max(0, pointers - 1);
         if (!st || e.pointerId !== st.id) return;
         var wasDragging = st.lock === 'h';
-        log('CANCELLED by browser (lock=' + (st.lock || 'none') + ')');
         st = null;
         if (wasDragging) snapBack();
     }
@@ -3900,7 +3922,6 @@ html, body { overscroll-behavior-x: none; }
     document.addEventListener('pointerup', onUp, { passive: true });
     document.addEventListener('pointercancel', onCancel, { passive: true });
 
-    // Returning with the browser Back button (bfcache) must not show a half-slid page.
     window.addEventListener('pageshow', function () {
         st = null;
         pointers = 0;
@@ -3909,9 +3930,7 @@ html, body { overscroll-behavior-x: none; }
         hidePill();
     });
 
-    var _links = pageLinks();
-    log('swipe script running. pages: ' + _links.length + ', this page: ' + (_links.length ? currentIndex(_links) + 1 : '-') +
-        ', pointer events: ' + (window.PointerEvent ? 'yes' : 'NO'));
+    log('swipe ready. view-transitions: ' + (VT ? 'YES' : 'no (fallback)'));
 })();
 </script>
 
