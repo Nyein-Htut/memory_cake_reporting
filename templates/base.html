@@ -3557,6 +3557,9 @@ document.addEventListener('DOMContentLoaded', function () {
     </main>
 
 <style>
+/* Ask Chromium-based browsers not to run their own "swipe = history back/forward" on this site */
+html, body { overscroll-behavior-x: none; }
+
 /* Small hint that appears at the screen edge while swiping: shows where you're going */
 .mc-swipe-pill {
     position: fixed;
@@ -3584,26 +3587,37 @@ document.addEventListener('DOMContentLoaded', function () {
 </style>
 
 <script>
-/* Swipe left / right to move between pages (iOS + Android).
-   Replaces the old "Horizontal swipe navigation for mobile browsers" script —
-   do not keep both, or every swipe will navigate twice.
-
-   Order of pages = order of the buttons in the floating menu (fan-pos-N).
-   Swipe left  -> next page.   Swipe right -> previous page. */
+/* Swipe left / right under the nav bar to move between pages (iOS + Android).
+   Only <main> slides; the sticky header (logo + menu button) stays where it is.
+   Replaces BOTH the old "Horizontal swipe navigation" script and swipe_nav_block.html v1.
+   Page order = order of the buttons in the floating menu (fan-pos-N).
+   Swipe left -> next page.   Swipe right -> previous page. */
 (function () {
     'use strict';
 
-    var EDGE_DEAD_ZONE  = 24;    // px: iOS and Android use the screen edges for system back/forward
+    var EDGE_DEAD_ZONE  = 32;    // px: screen edges belong to the browser's own back/forward gesture
     var LOCK_DISTANCE   = 12;    // px moved before we decide "horizontal swipe" vs "vertical scroll"
     var COMMIT_DISTANCE = 80;    // px: a normal swipe must travel at least this far
     var FLICK_DISTANCE  = 35;    // px: a quick flick only needs this far...
     var FLICK_SPEED     = 0.45;  // ...at this speed (px per ms)
-    var MAX_FADE        = 0.25;  // how much the page dims while you drag
+    var FOLLOW          = 0.8;   // how closely the content follows your finger
+    var SLIDE           = 0.5;   // fraction of screen width the content slides when leaving / arriving
 
     var reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     var main = document.querySelector('main');
+    var root = document.documentElement;
     var pill = null;
     var st = null;               // state of the swipe currently in progress
+    var resetTimer = null;
+
+    /* Fixed buttons that live INSIDE <main> would jump while <main> is moved
+       (a transformed parent becomes their positioning box). Move them to <body>,
+       the same way your other floating buttons are already handled. */
+    ['.add-order-fab', '.exp-fab', '#fabAddFundingBtn', '#flashBanner'].forEach(function (sel) {
+        document.querySelectorAll(sel).forEach(function (el) {
+            if (el.parentNode !== document.body) document.body.appendChild(el);
+        });
+    });
 
     /* ---------- menu links, in menu order ---------- */
     function fanPos(el) {
@@ -3633,7 +3647,6 @@ document.addEventListener('DOMContentLoaded', function () {
     }
 
     /* ---------- when NOT to swipe ---------- */
-    // Any modal / picker / menu open: swiping must never navigate away from an unsaved form.
     function overlayOpen() {
         var c = document.body.classList;
         if (c.contains('wp-locked') || c.contains('nav-menu-open') || c.contains('of-order-open') ||
@@ -3643,7 +3656,6 @@ document.addEventListener('DOMContentLoaded', function () {
             '[id$="Modal"]:not(.hidden):not(.qe-hidden):not(.kp-hidden)'
         );
     }
-    // Touch started inside something that scrolls sideways (wide tables): let it scroll.
     function inHorizontalScroller(el) {
         for (var n = el; n && n !== document.body; n = n.parentElement) {
             if (n.scrollWidth > n.clientWidth + 2) {
@@ -3659,7 +3671,7 @@ document.addEventListener('DOMContentLoaded', function () {
         return inHorizontalScroller(el);
     }
 
-    /* ---------- visual feedback ---------- */
+    /* ---------- destination hint ---------- */
     function ensurePill() {
         if (pill) return pill;
         pill = document.createElement('div');
@@ -3694,34 +3706,74 @@ document.addEventListener('DOMContentLoaded', function () {
     function hidePill() {
         if (pill) pill.style.opacity = '0';
     }
-    function dimPage(progress) {
-        if (!main || reduceMotion) return;
-        main.style.opacity = String(1 - progress * MAX_FADE);
-    }
-    function resetVisual() {
-        if (main) {
-            main.style.transition = 'opacity .15s ease';
-            main.style.opacity = '';
-        }
-        hidePill();
-    }
 
-    /* ---------- go to the next / previous page ---------- */
-    function goTo(link) {
+    /* ---------- moving the content ---------- */
+    function beginDrag() {
+        clearTimeout(resetTimer);
+        main.style.transition = 'none';
+        main.style.willChange = 'transform, opacity';
+        root.style.overflowX = 'hidden';          // no sideways scrollbar while content is shifted
+    }
+    function setX(x) { main.style.transform = 'translate3d(' + x + 'px,0,0)'; }
+    // Always fully clear the transform afterwards, so fixed children are never left "trapped".
+    function endMotion() {
+        main.style.transition = '';
+        main.style.transform = '';
+        main.style.opacity = '';
+        main.style.willChange = '';
+        root.style.overflowX = '';
+    }
+    function snapBack() {
+        hidePill();
+        if (!main) return;
+        main.style.transition = 'transform .2s cubic-bezier(.22,1,.36,1), opacity .2s ease';
+        main.style.transform = 'translate3d(0,0,0)';
+        main.style.opacity = '1';
+        clearTimeout(resetTimer);
+        resetTimer = setTimeout(endMotion, 230);
+    }
+    function goTo(link, dir) {             // dir: 1 = next page, -1 = previous page
+        try { sessionStorage.setItem('mc_swipe_dir', String(dir)); } catch (e) {}
+        hidePill();
         if (main && !reduceMotion) {
-            main.style.transition = 'opacity .12s ease';
+            main.style.transition = 'transform .15s ease-in, opacity .15s ease-in';
+            setX(-dir * window.innerWidth * SLIDE);
             main.style.opacity = '0';
         }
-        setTimeout(function () { window.location.assign(link.href); }, reduceMotion ? 0 : 100);
+        setTimeout(function () { window.location.assign(link.href); }, reduceMotion ? 0 : 150);
     }
+
+    /* ---------- the new page slides in from the side you swiped toward ---------- */
+    (function arrive() {
+        var dir = 0;
+        try {
+            dir = Number(sessionStorage.getItem('mc_swipe_dir')) || 0;
+            sessionStorage.removeItem('mc_swipe_dir');
+        } catch (e) {}
+        if (!dir || !main || reduceMotion || !main.animate) return;
+        root.style.overflowX = 'hidden';
+        var fromX = dir * window.innerWidth * SLIDE;
+        var anim = main.animate(
+            [
+                { transform: 'translate3d(' + fromX + 'px,0,0)', opacity: 0 },
+                { transform: 'translate3d(0,0,0)', opacity: 1 }
+            ],
+            { duration: 240, easing: 'cubic-bezier(.22,1,.36,1)' }
+        );
+        anim.onfinish = anim.oncancel = function () { root.style.overflowX = ''; };
+    })();
 
     /* ---------- touch handling ---------- */
     function onStart(e) {
-        if (e.touches.length !== 1) { st = null; resetVisual(); return; }   // pinch etc.
+        if (e.touches.length !== 1) {                  // second finger = pinch, bail out
+            if (st && st.lock === 'h') snapBack();
+            st = null;
+            return;
+        }
         var t = e.touches[0];
         if (t.clientX < EDGE_DEAD_ZONE || t.clientX > window.innerWidth - EDGE_DEAD_ZONE) { st = null; return; }
-        if (window.visualViewport && window.visualViewport.scale > 1.02) { st = null; return; }   // pinch-zoomed in
-        if (ignoreTarget(e.target) || overlayOpen()) { st = null; return; }
+        if (window.visualViewport && window.visualViewport.scale > 1.02) { st = null; return; }
+        if (!main || ignoreTarget(e.target) || overlayOpen()) { st = null; return; }
 
         var links = pageLinks();
         if (links.length < 2) { st = null; return; }
@@ -3739,28 +3791,31 @@ document.addEventListener('DOMContentLoaded', function () {
 
         if (!st.lock) {
             if (Math.abs(dx) < LOCK_DISTANCE && Math.abs(dy) < LOCK_DISTANCE) return;
-            // Decide once per gesture. Mostly-vertical = normal scrolling, hands off.
-            st.lock = Math.abs(dx) > Math.abs(dy) * 1.3 ? 'h' : 'v';
-            if (st.lock === 'h' && main) main.style.transition = 'none';
+            st.lock = Math.abs(dx) > Math.abs(dy) * 1.3 ? 'h' : 'v';   // decided once per gesture
+            if (st.lock === 'h' && !reduceMotion) beginDrag();
         }
         if (st.lock !== 'h') return;
 
         var target = dx < 0 ? st.idx + 1 : st.idx - 1;
-        if (target < 0 || target >= st.links.length) {   // first / last page: nothing further
+        if (target < 0 || target >= st.links.length) {      // first / last page: gentle resistance
             hidePill();
-            dimPage(0);
+            if (!reduceMotion) setX(dx * 0.25);
             return;
         }
         var progress = Math.min(1, Math.abs(dx) / COMMIT_DISTANCE);
         showPill(st.links[target], dx < 0 ? 'right' : 'left', progress);
-        dimPage(progress);
+        if (!reduceMotion) {
+            setX(dx * FOLLOW);
+            main.style.opacity = String(1 - progress * 0.3);
+        }
     }
 
     function onEnd(e) {
         if (!st) return;
         var s = st;
         st = null;
-        if (s.lock !== 'h' || !e.changedTouches.length) { resetVisual(); return; }
+        if (s.lock !== 'h') return;                         // it was a normal scroll: nothing to undo
+        if (!e.changedTouches.length) { snapBack(); return; }
 
         var dx = e.changedTouches[0].clientX - s.x;
         var speed = Math.abs(dx) / Math.max(1, Date.now() - s.t);
@@ -3768,19 +3823,28 @@ document.addEventListener('DOMContentLoaded', function () {
                      (Math.abs(dx) >= FLICK_DISTANCE && speed >= FLICK_SPEED);
         var target = dx < 0 ? s.idx + 1 : s.idx - 1;
 
-        if (!commit || target < 0 || target >= s.links.length) { resetVisual(); return; }
-        goTo(s.links[target]);
+        if (!commit || target < 0 || target >= s.links.length) { snapBack(); return; }
+        goTo(s.links[target], dx < 0 ? 1 : -1);
     }
 
-    function onCancel() { st = null; resetVisual(); }
+    function onCancel() {
+        var wasDragging = st && st.lock === 'h';
+        st = null;
+        if (wasDragging) snapBack();
+    }
 
     document.addEventListener('touchstart', onStart, { passive: true });
     document.addEventListener('touchmove', onMove, { passive: true });
     document.addEventListener('touchend', onEnd, { passive: true });
     document.addEventListener('touchcancel', onCancel, { passive: true });
 
-    // Coming back with the browser Back button (bfcache) must not show a faded-out page.
-    window.addEventListener('pageshow', function () { st = null; resetVisual(); });
+    // Returning with the browser Back button (bfcache) must not show a half-slid page.
+    window.addEventListener('pageshow', function () {
+        st = null;
+        clearTimeout(resetTimer);
+        if (main) endMotion();
+        hidePill();
+    });
 })();
 </script>
 
