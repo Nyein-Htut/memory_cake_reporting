@@ -3690,14 +3690,14 @@ html:active-view-transition-type(swipe-prev)::view-transition-new(mc-main) { ani
         return m ? Number(m[1]) : 0;
     }
     function pageLinks() {
-        var wrap = document.getElementById('navFanWrap');
-        if (!wrap) return [];
-        return Array.prototype.slice.call(wrap.querySelectorAll('a.nav-fan-btn[href]'))
-            .filter(function (a) {
-                return !a.classList.contains('logout') && a.getAttribute('href') !== '/logout';
-            })
-            .sort(function (a, b) { return fanPos(a) - fanPos(b); });
-    }
+    var wrap = document.getElementById('navFanWrap');
+    if (!wrap) return [];
+    // DOM order = the order the buttons appear in the menu
+    return Array.prototype.slice.call(wrap.querySelectorAll('a.nav-fan-btn[href]'))
+        .filter(function (a) {
+            return !a.classList.contains('logout') && a.getAttribute('href') !== '/logout';
+        });
+}
     function normPath(p) { return p.replace(/\/$/, '') || '/'; }
     function currentIndex(links) {
         var i;
