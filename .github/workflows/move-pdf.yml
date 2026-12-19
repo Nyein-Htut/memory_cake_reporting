@@ -1,0 +1,46 @@
+name: Move PDF code to static file (one time)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  move:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Split base.html
+        run: |
+          python3 - <<'PY'
+          p = 'templates/base.html'
+          t = open(p, encoding='utf-8').read()
+          if "filename='pdf.js'" in t:
+              raise SystemExit('Already done, nothing to do.')
+
+          a0 = t.index('const WP_FONT_SOURCES = {')
+          a1 = t.index('/* ===== Wheel Picker Engine ===== */')
+          b0 = t.index('/* ===== Fast native-PDF order export (no html2canvas) =====')
+          b1 = t.index('/* ===== Payment checkbox toggle')
+          assert a0 < a1 < b0 < b1
+
+          pdf = t[a0:a1] + '\n' + t[b0:b1]
+          open('static/pdf.js', 'w', encoding='utf-8').write(pdf)
+
+          new = t[:a0] + t[a1:b0] + t[b1:]
+          s = new.rfind('<script>', 0, a0)
+          tag = "<script src=\"{{ url_for('static', filename='pdf.js') }}?v=1\" defer></script>\n"
+          new = new[:s] + tag + new[s:]
+          open(p, 'w', encoding='utf-8').write(new)
+          print('Moved', len(pdf), 'characters to static/pdf.js')
+          PY
+
+      - name: Commit
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add static/pdf.js templates/base.html
+          git commit -m "Move PDF export code to static/pdf.js"
+          git push
