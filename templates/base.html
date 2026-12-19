@@ -2921,7 +2921,24 @@ html:active-view-transition-type(swipe-prev)::view-transition-new(mc-main) { ani
         if (main) endMotion();
         hidePill();
     });
-
+    /* Prerender the neighbouring pages so swiping feels instant */
+(function prerenderNeighbours() {
+    if (!(window.HTMLScriptElement && HTMLScriptElement.supports &&
+          HTMLScriptElement.supports('speculationrules'))) return;
+    var links = pageLinks();
+    var i = currentIndex(links);
+    if (i < 0) return;
+    var urls = [links[i - 1], links[i + 1]]
+        .filter(Boolean)
+        .map(function (a) { return new URL(a.href, location.href).pathname; });
+    if (!urls.length) return;
+    var s = document.createElement('script');
+    s.type = 'speculationrules';
+    s.textContent = JSON.stringify({
+        prerender: [{ urls: urls, eagerness: 'immediate' }]
+    });
+    document.head.appendChild(s);
+})();
     log('swipe ready. view-transitions: ' + (VT ? 'YES' : 'no (fallback)'));
 })();
 </script>
