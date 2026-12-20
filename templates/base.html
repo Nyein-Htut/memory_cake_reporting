@@ -2010,13 +2010,12 @@ function _openDeliveryTimeStep(triggerBtnId, timeHiddenId, dateIso) {
     const span = btn.querySelector('span');
     const hidden = document.getElementById(timeHiddenId);
 
-    let h, m;
+        let h, m;
     if (hidden.value && /^\d{1,2}:\d{2}$/.test(hidden.value)) {
         [h, m] = hidden.value.split(':').map(v => parseInt(v, 10));
     } else {
-        const now = new Date();
-        h = now.getHours();
-        m = now.getMinutes();
+        h = 12;   // default starting point for delivery time
+        m = 0;
     }
 
     const overlay = document.getElementById('wpTimeOverlay');
