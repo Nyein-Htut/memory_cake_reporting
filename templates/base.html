@@ -24,6 +24,9 @@
         }
         .no-scrollbar::-webkit-scrollbar { display: none; }
         .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+        /* Filtered-out orders must stay hidden (beats .order-card / .day-group display rules) */
+.order-card.hidden,
+.day-group.hidden { display: none; }
 
         /* ===== Daily records: day separator + responsive order-card grid ===== */
         .day-separator {
